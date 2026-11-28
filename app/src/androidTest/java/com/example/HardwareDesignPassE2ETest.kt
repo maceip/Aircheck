@@ -22,10 +22,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * End-to-end on-device UI test for the final hardware design pass:
- * 1. Persisted Stealth Black / Light hardware theme switching in SystemDeckSheet + live AcTokens update.
- * 2. Spark Recorder bezel grille & calibrated waveform display.
- * 3. Cut monitor readout pill, timeline lanes, and Newsroom -> Backdrop Exposure detent ruler stepping.
+ * End-to-end on-device UI test for Hardware Design System v3.2:
+ * 1. Spark K.O. II 3x2 tone pads, OP-1 4-key Recorder row (Alt B keyboard tile), and recessed OLED toast.
+ * 2. Identity-first Settings: enshrined top-level Talking Head Photo bank + relocated bottom Chassis Finish.
+ * 3. Cut maximized monitor + knurled grip + white OP-1 5-key transport row + Backdrop 3D square fader & TX-6 switches.
  */
 @RunWith(AndroidJUnit4::class)
 class HardwareDesignPassE2ETest {
@@ -38,23 +38,34 @@ class HardwareDesignPassE2ETest {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AircheckApplication
         val profileStore = app.container.profileStore
 
-        // Start from a clean Light finish so assertions are deterministic.
         runBlocking { profileStore.setHardwareTheme(HardwareTheme.LIGHT) }
         composeRule.waitForIdle()
 
-        // 1. Spark Recorder panel: grille, waveform, and concave hold-to-record key.
+        // 1. Spark: K.O. II tone pad + OP-1 4-key Recorder row (HOLD | Play | Stop | Type Alt B).
         composeRule.waitUntil(5_000L) {
             composeRule.onAllNodesWithTag("cs_spark_root").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithTag("cs_tone_hot_take").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cs_tone_hot_take").assertIsSelected()
+
         composeRule.onNodeWithTag("cs_recorder_grille").assertIsDisplayed()
         composeRule.onNodeWithTag("cs_recorder_waveform").assertIsDisplayed()
         composeRule.onNodeWithTag("cs_seed_hold_record").assertIsDisplayed()
+        composeRule.onNodeWithTag("cs_type_instead").assertIsDisplayed().performClick()
+        composeRule.waitUntil(5_000L) {
+            composeRule.onAllNodesWithTag("cs_typed_note_sheet").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("cs_typed_note_close").performClick()
+        composeRule.waitForIdle()
 
-        // 2. Open Settings -> toggle Stealth Black finish -> verify live AcTokens & Proto DataStore persistence.
+        // 2. Open Settings -> verify enshrined Talking Head Photo bank at top + relocated Chassis Finish at bottom.
         composeRule.onNodeWithTag("cs_spark_settings").performClick()
         composeRule.waitUntil(5_000L) {
             composeRule.onAllNodesWithTag("system_deck_lazy_list").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithTag("settings_photo_bank").assertIsDisplayed()
+
         composeRule.onNodeWithTag("system_deck_lazy_list")
             .performScrollToNode(hasTestTag("hardware_theme_card"))
         composeRule.onNodeWithTag("hardware_theme_dark").performClick()
@@ -69,12 +80,11 @@ class HardwareDesignPassE2ETest {
         }
         assertEquals(HardwareTheme.DARK, runBlocking { profileStore.current().hardwareTheme })
 
-        // Verify Mac Studio server status label renders cleanly.
         composeRule.onNodeWithTag("system_deck_lazy_list")
             .performScrollToNode(hasTestTag("rig_connection_status_label"))
         composeRule.onNodeWithTag("rig_connection_status_label").assertIsDisplayed()
 
-        // Switch back to Light and verify persistence.
+        // Restore Light Aluminum finish and verify persistence.
         composeRule.onNodeWithTag("system_deck_lazy_list")
             .performScrollToNode(hasTestTag("hardware_theme_card"))
         composeRule.onNodeWithTag("hardware_theme_light").performClick()
@@ -84,7 +94,7 @@ class HardwareDesignPassE2ETest {
             runBlocking { profileStore.current().hardwareTheme == HardwareTheme.LIGHT }
         }
 
-        // Close Settings -> go to 02 CUT -> verify monitor & SIGMA mode pill -> Newsroom -> Backdrop ruler.
+        // 3. Close Settings -> 02 CUT -> verify maximized monitor, knurled grip & white OP-1 transport keys -> Backdrop.
         composeRule.onNodeWithTag("close_system_deck_button").performClick()
         composeRule.waitUntil(5_000L) {
             composeRule.onAllNodesWithTag("cs_crumb_2").fetchSemanticsNodes().isNotEmpty()
@@ -94,9 +104,12 @@ class HardwareDesignPassE2ETest {
             composeRule.onAllNodesWithTag("cs_cut_monitor").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("cs_cut_monitor").assertIsDisplayed()
-        composeRule.onNodeWithTag("cs_cut_monitor_mode", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("cs_cut_player_grip", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("cs_cut_captions").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cs_cut_captions").performClick()
+        composeRule.waitForIdle()
 
-        // Navigate to Newsroom -> Backdrop and exercise the machined Exposure fader ruler.
         composeRule.onNodeWithTag("cs_cut_look").performClick()
         composeRule.waitUntil(5_000L) {
             composeRule.onAllNodesWithTag("cs_newsroom_backdrop").fetchSemanticsNodes().isNotEmpty()
@@ -110,5 +123,6 @@ class HardwareDesignPassE2ETest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("cs_scrub_ev_dec").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cs_look_grain").performScrollTo().assertIsDisplayed()
     }
 }

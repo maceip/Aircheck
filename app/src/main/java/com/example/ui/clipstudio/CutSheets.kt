@@ -403,25 +403,27 @@ private fun BrollPreview(segment: BrollSegment) {
 /** Corner (B-roll full, presenter in a corner), full (B-roll only), split (presenter | B-roll). */
 @Composable
 private fun FramingPicture(wire: String, modifier: Modifier) {
-    Canvas(modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-        val stroke = Stroke(1.dp.toPx())
+    Canvas(modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
+        val stroke = Stroke(1.5.dp.toPx())
         when (wire) {
             CoreRenderOptions.BROLL_FRAMING_SPLIT -> {
-                val half = size.width / 2f
-                drawRect(AcTokens.OpGrey.copy(alpha = 0.35f), size = Size(half, size.height))
-                drawRect(AcTokens.OpGrey, size = Size(half, size.height), style = stroke)
-                drawRect(AcTokens.OpBlue.copy(alpha = 0.55f), topLeft = Offset(half, 0f), size = Size(half, size.height))
-                drawRect(AcTokens.OpBlue, topLeft = Offset(half, 0f), size = Size(half, size.height), style = stroke)
+                val gap = 2.dp.toPx()
+                val half = (size.width - gap) / 2f
+                drawRect(AcTokens.DisplayInk.copy(alpha = 0.22f), size = Size(half, size.height))
+                drawRect(AcTokens.DisplayInk, size = Size(half, size.height), style = stroke)
+                drawRect(AcTokens.OpBlue.copy(alpha = 0.36f), topLeft = Offset(half + gap, 0f), size = Size(half, size.height))
+                drawRect(AcTokens.OpBlue, topLeft = Offset(half + gap, 0f), size = Size(half, size.height), style = stroke)
             }
             else -> {
-                drawRect(AcTokens.OpBlue.copy(alpha = 0.55f))
+                drawRect(AcTokens.OpBlue.copy(alpha = 0.34f))
                 drawRect(AcTokens.OpBlue, style = stroke)
                 if (wire == CoreRenderOptions.BROLL_FRAMING_PIP) {
-                    val w = size.width * 0.32f
-                    val h = size.height * 0.55f
+                    val w = size.width * 0.34f
+                    val h = size.height * 0.58f
                     val tl = Offset(size.width - w - 3.dp.toPx(), 3.dp.toPx())
-                    drawRect(AcTokens.OpGrey.copy(alpha = 0.6f), topLeft = tl, size = Size(w, h))
-                    drawRect(AcTokens.OpGrey, topLeft = tl, size = Size(w, h), style = stroke)
+                    drawRect(AcTokens.Display, topLeft = tl, size = Size(w, h))
+                    drawRect(AcTokens.DisplayInk.copy(alpha = 0.25f), topLeft = tl, size = Size(w, h))
+                    drawRect(AcTokens.DisplayInk, topLeft = tl, size = Size(w, h), style = stroke)
                 }
             }
         }

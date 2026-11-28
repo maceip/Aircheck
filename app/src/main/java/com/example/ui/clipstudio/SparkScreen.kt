@@ -64,22 +64,33 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.runtime.produceState
 import com.example.data.LastVideoSummary
 import com.example.draft.ArcBeat
 import com.example.draft.DraftTone
 import com.example.ui.design.AcCard
 import com.example.ui.design.AcDisplay
+import com.example.ui.design.AcEngravedBracket
 import com.example.ui.design.AcField
 import com.example.ui.design.AcKey
 import com.example.ui.design.AcKeySize
-import com.example.ui.design.AcNotice
-import com.example.ui.design.AcNoticeKind
+import com.example.ui.design.AcKoPad
+import com.example.ui.design.AcKoPadTone
 import com.example.ui.design.AcMediaKey
 import com.example.ui.design.AcMediaWell
+import com.example.ui.design.AcOpHoldTile
+import com.example.ui.design.AcOpTile
+import com.example.ui.design.AcOpTileGrid
 import com.example.ui.design.AcPanel
 import com.example.ui.design.AcPrimaryKey
 import com.example.ui.design.AcTokens
 import com.example.ui.design.AcType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.ui.draft.DraftDeckUiState
 import com.example.ui.draft.DraftDeckViewModel
 import kotlinx.coroutines.flow.StateFlow
@@ -244,43 +255,59 @@ private fun SparkEmptyContent(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(start = 14.dp, top = 4.dp, end = 14.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SectionCaption("Step 1 of 2 · your idea")
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                AcEngravedBracket("Step 1 of 2 · your idea")
                 Text("What's the clip about?", style = AcType.Headline)
                 Text(
-                    "Pick a tone, then hold record and talk. Rough is fine. Length is set from what you say.",
+                    "Pick a tone pad, then hold record (or tap the keyboard tile).",
                     style = AcType.BodySmall
                 )
             }
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                DraftTone.entries.forEach { tone ->
-                    AcKey(
-                        label = tone.label,
-                        onClick = { vm.setTone(tone) },
-                        selected = state.tone == tone,
-                        size = AcKeySize.Small,
-                        modifier = Modifier.testTag("cs_tone_${tone.wireValue}")
-                    )
+            // 3x2 EP-133 K.O. II square mechanical keycap matrix with external chassis pin-hole LEDs.
+            val padSpecs = listOf(
+                "A" to AcKoPadTone.ASH,
+                "B" to AcKoPadTone.ASH,
+                "3" to AcKoPadTone.CHARCOAL,
+                "C" to AcKoPadTone.ASH,
+                "2" to AcKoPadTone.CHARCOAL,
+                "1" to AcKoPadTone.CHARCOAL
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DraftTone.entries.chunked(3).forEachIndexed { rowIdx, rowTones ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowTones.forEachIndexed { colIdx, tone ->
+                            val flatIdx = rowIdx * 3 + colIdx
+                            val (idxTag, padTone) = padSpecs.getOrElse(flatIdx) { "${flatIdx + 1}" to AcKoPadTone.ASH }
+                            AcKoPad(
+                                indexTag = idxTag,
+                                label = tone.label,
+                                ledLabel = "0${flatIdx + 1}",
+                                tone = padTone,
+                                selected = state.tone == tone,
+                                onClick = { vm.setTone(tone) },
+                                keyHeight = 44.dp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("cs_tone_${tone.wireValue}")
+                            )
+                        }
+                        repeat(3 - rowTones.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
             }
 
-            RecorderPanel(state = state, vm = vm, onRequestMic = onRequestMic)
-
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                AcKey(
-                    label = "type it instead",
-                    icon = Icons.Sharp.Keyboard,
-                    onClick = onOpenTypedSheet,
-                    enabled = !state.isBusy && !state.isAnyRecording,
-                    modifier = Modifier.testTag("cs_type_instead")
-                )
-            }
+            RecorderPanel(
+                state = state,
+                vm = vm,
+                onRequestMic = onRequestMic,
+                onOpenTypedSheet = onOpenTypedSheet
+            )
         }
 
         if (lastCompletedVideo != null) {
@@ -289,20 +316,21 @@ private fun SparkEmptyContent(
     }
 }
 
-/** Recorder block: live waveform display + media well (hold to record, play, stop). */
+/** Recorder block: live waveform display + OP-1 Field 4-tile transport deck (HOLD | Play | Stop | Type). */
 @Composable
 private fun RecorderPanel(
     state: DraftDeckUiState,
     vm: DraftDeckViewModel,
-    onRequestMic: (() -> Unit) -> Unit
+    onRequestMic: (() -> Unit) -> Unit,
+    onOpenTypedSheet: () -> Unit
 ) {
-    AcPanel(raised = true, contentPadding = PaddingValues(12.dp)) {
+    AcPanel(raised = true, contentPadding = PaddingValues(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionCaption("Recorder", color = AcTokens.Red, modifier = Modifier.weight(1f))
             if (state.isRecordingSeed) {
                 SectionCaption("● rec", color = AcTokens.Red)
             } else {
-                // Perforated OP-1 Field dot-matrix mic grille texture (pure bezel craft).
+                // Perforated OP-1 Field dot-matrix mic grille texture.
                 androidx.compose.foundation.Canvas(
                     modifier = Modifier
                         .size(width = 44.dp, height = 14.dp)
@@ -333,45 +361,57 @@ private fun RecorderPanel(
             StudioProgressDisplay(
                 label = state.busyLabel ?: "outlining your idea…",
                 progressFraction = null,
-                height = 72.dp,
+                height = 62.dp,
                 tag = "cs_seed_hold_record",
                 modifier = Modifier.fillMaxWidth()
             )
         } else {
             val canPlay = !state.lastSeedAudioPath.isNullOrBlank()
             val recordLabel = if (state.isRecordingSeed) "recording ${mmss(state.recordingElapsedMs)}" else "hold to record your idea"
-            AcMediaWell(modifier = Modifier.fillMaxWidth()) {
-                AcMediaKey(
-                    icon = Icons.Sharp.FiberManualRecord,
-                    contentDescription = null,
+            // Alt B (approved by Ryan 2026-11-28): OP-1 Field 4-key flush transport row [● HOLD | ▶ | ■ | ⌨]
+            AcOpTileGrid(modifier = Modifier.fillMaxWidth()) {
+                AcOpHoldTile(
                     onPress = { onRequestMic { vm.startSeedLatch() } },
                     onRelease = { vm.stopSeedLatch() },
                     held = state.isRecordingSeed,
                     enabled = !state.isRecordingSteer && !state.isRecordingSplice,
-                    caption = if (state.isRecordingSeed) "release when done" else "hold to record",
+                    caption = if (state.isRecordingSeed) "release" else "hold",
                     semanticsLabel = recordLabel,
-                    size = 72.dp,
-                    concave = true,
+                    height = 62.dp,
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(1.45f)
                         .testTag("cs_seed_hold_record")
                 )
-                AcMediaKey(
+                AcOpTile(
                     icon = Icons.Sharp.PlayArrow,
                     contentDescription = "Play voice note",
                     onClick = { if (!state.isPlayingSeedAudio) vm.togglePlaySeedAudio() },
-                    active = state.isPlayingSeedAudio,
+                    selected = state.isPlayingSeedAudio,
                     enabled = canPlay && !state.isRecordingSeed,
-                    size = 72.dp,
-                    modifier = Modifier.testTag("cs_recorder_play")
+                    height = 62.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("cs_recorder_play")
                 )
-                AcMediaKey(
+                AcOpTile(
                     icon = Icons.Sharp.Stop,
                     contentDescription = "Stop voice note",
                     onClick = { if (state.isPlayingSeedAudio) vm.togglePlaySeedAudio() },
                     enabled = state.isPlayingSeedAudio,
-                    size = 72.dp,
-                    modifier = Modifier.testTag("cs_recorder_stop")
+                    height = 62.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("cs_recorder_stop")
+                )
+                AcOpTile(
+                    icon = Icons.Sharp.Keyboard,
+                    contentDescription = "type it instead",
+                    onClick = onOpenTypedSheet,
+                    enabled = !state.isAnyRecording,
+                    height = 62.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("cs_type_instead")
                 )
             }
         }
@@ -513,37 +553,68 @@ private fun ContinueLastVideoBlock(
         }
     }
 
-    // Return-to-last-video card: a finished video, so the success (green) notice stripes.
-    AcNotice(
-        kind = AcNoticeKind.SUCCESS,
-        onClick = { vm.toggleDirectionsPanel(video) },
-        contentPadding = PaddingValues(8.dp),
+    // TP-7 edge-to-edge 3-cell flush bottom dock (approved 2026-11-28):
+    // Cell 1 = real Video Frame 1 thumbnail, Cell 2 = prominent ● CONTINUE LAST VIDEO + title, Cell 3 = pocket expand key.
+    val statusSub = when {
+        state.isDraftingFollowup -> "drafting follow-up…"
+        state.followupBeats.isNotEmpty() -> "follow-up script drafted"
+        else -> "tap for follow-up angles"
+    }
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
-            .testTag("cs_continue_card")
+            .height(IntrinsicSize.Min)
+            .background(AcTokens.Seam)
+            .padding(top = 1.5.dp)
+            .clickable(role = Role.Button) { vm.toggleDirectionsPanel(video) }
+            .testTag("cs_continue_card"),
+        horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .background(AcTokens.Ui)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
             VideoThumbBox(
                 thumbPath = video.thumbFilePath,
                 remoteUrl = video.remoteThumbUrl,
+                remoteVideoUrl = video.remoteVideoUrl,
+                clipId = video.clipId,
                 durationMs = video.durationMs,
                 modifier = Modifier
-                    .width(48.dp)
-                    .height(60.dp)
+                    .width(44.dp)
+                    .height(56.dp)
                     .clickable(role = Role.Button) { vm.openContinueSheet(video) }
                     .testTag("cs_continue_open_sheet")
             )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                SectionCaption("Or continue your last video")
-                Text(video.title, style = AcType.Body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val statusSub = when {
-                    state.isDraftingFollowup -> "drafting follow-up…"
-                    state.followupBeats.isNotEmpty() -> "follow-up script drafted"
-                    else -> "tap for follow-up angles"
-                }
-                Text(statusSub, style = AcType.BodySmall, maxLines = 1)
-            }
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .background(AcTokens.Ui)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+        ) {
+            Text(
+                text = "● CONTINUE LAST VIDEO",
+                style = AcType.Step.copy(color = AcTokens.Red, fontSize = 13.sp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(video.title, style = AcType.Body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(statusSub, style = AcType.Caption.copy(color = AcTokens.Ink2, fontSize = 9.5.sp), maxLines = 1)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .background(AcTokens.Ui)
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
             AcKey(
                 icon = if (state.directionsOpen) Icons.Sharp.ExpandMore else Icons.Sharp.ExpandLess,
                 contentDescription = "Toggle follow-up directions",
@@ -560,14 +631,48 @@ private fun VideoThumbBox(
     remoteUrl: String?,
     durationMs: Long,
     modifier: Modifier = Modifier,
+    remoteVideoUrl: String? = null,
+    clipId: String = "",
     showPlayIcon: Boolean = false
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val extractedFrameFile by produceState<File?>(initialValue = null, thumbPath, remoteUrl, remoteVideoUrl, clipId) {
+        if ((!thumbPath.isNullOrBlank() && File(thumbPath).exists()) || !remoteUrl.isNullOrBlank() || remoteVideoUrl.isNullOrBlank()) {
+            value = null
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
+            val cacheFile = File(context.cacheDir, "frame1_${clipId.ifBlank { remoteVideoUrl.hashCode().toString() }}.jpg")
+            if (cacheFile.isFile && cacheFile.length() > 0L) return@withContext cacheFile
+            val retriever = android.media.MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(remoteVideoUrl, HashMap())
+                val bmp = retriever.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.frameAtTime
+                    ?: return@withContext null
+                java.io.ByteArrayOutputStream().use { out ->
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+                    bmp.recycle()
+                    val bytes = out.toByteArray()
+                    if (bytes.isNotEmpty()) {
+                        cacheFile.writeBytes(bytes)
+                        cacheFile
+                    } else null
+                }
+            } catch (_: Exception) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+    }
     val model: Any? = when {
         !thumbPath.isNullOrBlank() && File(thumbPath).exists() -> File(thumbPath)
         !remoteUrl.isNullOrBlank() -> remoteUrl
+        extractedFrameFile != null -> extractedFrameFile
         else -> null
     }
-    AcDisplay(modifier = modifier, radius = 10.dp, contentAlignment = Alignment.Center) {
+    AcDisplay(modifier = modifier.border(0.75.dp, AcTokens.MediaKey, RoundedCornerShape(8.dp)), radius = 8.dp, contentAlignment = Alignment.Center) {
         if (model != null) {
             AsyncImage(
                 model = model,

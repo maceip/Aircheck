@@ -45,10 +45,14 @@ import com.example.data.NewsroomLook
 import com.example.ui.StudioUiState
 import com.example.ui.StudioViewModel
 import com.example.ui.design.AcDisplay
+import com.example.ui.design.AcEngravedBracket
 import com.example.ui.design.AcField
 import com.example.ui.design.AcKey
 import com.example.ui.design.AcKeySize
+import com.example.ui.design.AcOpTile
+import com.example.ui.design.AcOpTileGrid
 import com.example.ui.design.AcTokens
+import com.example.ui.design.AcTxTogglePill
 import com.example.ui.design.AcType
 
 /**
@@ -160,7 +164,7 @@ fun BackdropScreen(
                     )
                 }
 
-                SectionCaption("Room")
+                AcEngravedBracket("Room")
                 AcField(
                     value = roomPrompt,
                     onValueChange = { roomPrompt = it },
@@ -171,7 +175,7 @@ fun BackdropScreen(
                         .testTag("cs_backdrop_prompt")
                 )
 
-                SectionCaption("Accent")
+                AcEngravedBracket("Accent")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Swatches show the overlay's real accent hex (rendered into the video), not UI colors.
                     listOf(
@@ -195,18 +199,18 @@ fun BackdropScreen(
                     }
                 }
 
-                SectionCaption("Light")
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AcEngravedBracket("Light")
+                AcOpTileGrid(modifier = Modifier.fillMaxWidth()) {
                     listOf(
                         NewsroomLook.LIGHT_WARM to "warm",
                         NewsroomLook.LIGHT_NEUTRAL to "neutral",
                         NewsroomLook.LIGHT_COOL to "cool"
                     ).forEach { (wire, label) ->
-                        AcKey(
+                        AcOpTile(
                             label = label,
                             onClick = { update(draftLook.copy(light = wire)) },
                             selected = draftLook.light == wire,
-                            size = AcKeySize.Small,
+                            height = 40.dp,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("cs_light_$label")
@@ -236,27 +240,25 @@ fun BackdropScreen(
                     tag = "cs_scrub_ev"
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AcKey(
+                    AcTxTogglePill(
                         label = "film grain",
+                        active = draftLook.grain,
                         onClick = { update(draftLook.copy(grain = !draftLook.grain)) },
-                        selected = draftLook.grain,
-                        size = AcKeySize.Small,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("cs_look_grain")
                     )
-                    AcKey(
+                    AcTxTogglePill(
                         label = "frame border",
+                        active = draftLook.border,
                         onClick = { update(draftLook.copy(border = !draftLook.border)) },
-                        selected = draftLook.border,
-                        size = AcKeySize.Small,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("cs_look_border")
                     )
                 }
 
-                SectionCaption("Presenter photo")
+                AcEngravedBracket("Presenter photo")
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     AcDisplay(radius = 8.dp, contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp)) {
                         if (anchorPhotoFile != null && anchorPhotoFile.isFile) {

@@ -201,6 +201,11 @@ fun AircheckApp(
                         onSelectHeygenEngine = studioViewModel::setHeygenEngine,
                         onSelectHeygenResolution = studioViewModel::setHeygenResolution,
                         onSaveHeygenMotionPrompt = studioViewModel::setHeygenMotionPrompt,
+                        casStore = studioViewModel.casStore,
+                        onImportAvatarPhoto = studioViewModel::importAnchorPhoto,
+                        onSelectCustomAvatarPhoto = studioViewModel::selectSavedCustomAvatarPhoto,
+                        onToggleVideoBackendActive = studioViewModel::toggleVideoProviderActive,
+                        onToggleVoiceBackendActive = studioViewModel::toggleVoiceProviderActive,
                         onShowToast = studioViewModel::showToast,
                         onDismissToast = studioViewModel::dismissToast,
                         onDeviceModels = {

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -42,20 +44,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.design.AcCard
 import com.example.ui.design.AcDisplay
 import com.example.ui.design.AcKey
 import com.example.ui.design.AcKeySize
@@ -66,13 +72,9 @@ import com.example.ui.design.AcTokens
 import com.example.ui.design.AcType
 import kotlin.math.roundToInt
 
-// =============================================================================
-// Shared studio chrome composed only from the design v2 components (ui/design).
-// =============================================================================
-
 /** Eyebrow / section caption (Caption style, written uppercase). */
 @Composable
-fun SectionCaption(text: String, modifier: Modifier = Modifier, color: androidx.compose.ui.graphics.Color = AcTokens.Ink2) {
+fun SectionCaption(text: String, modifier: Modifier = Modifier, color: Color = AcTokens.Ink2) {
     Text(
         text = text.uppercase(),
         style = AcType.Caption.copy(color = color),
@@ -93,7 +95,7 @@ data class PipelineLedState(
 
 /**
  * Top bar for the 2-stage flow: Doto step header ("01 SPARK" with the active word in red, the other
- * step number muted and tappable) plus trailing app keys.
+ * step number muted and tappable) plus trailing SIGMA pocket keys.
  */
 @Composable
 fun StudioTopBar(
@@ -107,7 +109,7 @@ fun StudioTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(60.dp)
+            .height(56.dp)
             .padding(start = 14.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -117,7 +119,7 @@ fun StudioTopBar(
             val isActive = stageNum == normalizedActive
             Box(
                 modifier = Modifier
-                    .height(48.dp)
+                    .height(44.dp)
                     .defaultMinSize(minWidth = 34.dp)
                     .then(if (isActive) Modifier else Modifier.clickable(role = Role.Tab) { onNavigate(stageNum) })
                     .padding(horizontal = 2.dp)
@@ -154,8 +156,8 @@ fun StudioTopBar(
 }
 
 /**
- * Floating notice below the top bar with auto-dismiss + tap-to-close. Toasts confirm a finished
- * action, so they default to [AcNoticeKind.SUCCESS].
+ * Recessed pitch-black OP-1 OLED toast strip below the top bar: glowing status pip, Doto tag,
+ * monospace message, and dark square mechanical [OK] keycap (zero candy stripes, zero OS-pill look).
  */
 @Composable
 fun BoxScope.StudioToast(
@@ -167,38 +169,56 @@ fun BoxScope.StudioToast(
     if (message.isNullOrBlank()) return
     val currentDismiss by rememberUpdatedState(onDismiss)
     LaunchedEffect(message) {
-        kotlinx.coroutines.delay(3_000L)
+        kotlinx.coroutines.delay(2_600L)
         currentDismiss()
     }
     AcNotice(
         kind = kind,
         modifier = modifier
             .align(Alignment.TopCenter)
-            .padding(start = 14.dp, top = 64.dp, end = 14.dp)
+            .padding(start = 14.dp, top = 56.dp, end = 14.dp)
             .fillMaxWidth()
             .testTag("cs_toast"),
         onClick = onDismiss,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 14.dp, top = 4.dp, end = 4.dp, bottom = 4.dp)
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Box(
+                Modifier
+                    .size(7.dp)
+                    .dropShadow(CircleShape, Shadow(radius = 5.dp, color = kind.indicator))
+                    .clip(CircleShape)
+                    .background(kind.indicator)
+            )
+            Text(
+                text = kind.tagLabel,
+                style = AcType.Step.copy(fontSize = 11.sp, color = AcTokens.OpGrey),
+                maxLines = 1
+            )
             Text(
                 text = message,
-                style = AcType.BodySmall.copy(color = AcTokens.Ink),
+                style = AcType.Label.copy(color = AcTokens.DisplayInk, fontSize = 12.sp),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            AcKey(
-                label = "ok",
-                onClick = onDismiss,
-                size = AcKeySize.Small,
-                modifier = Modifier.testTag("cs_toast_ok")
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(AcTokens.MediaKey)
+                    .border(0.75.dp, AcTokens.MediaKeyHi, RoundedCornerShape(4.dp))
+                    .clickable(role = Role.Button, onClick = onDismiss)
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                    .testTag("cs_toast_ok"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("OK", style = AcType.Caption.copy(color = AcTokens.DisplayInk, fontWeight = FontWeight.Bold, fontSize = 9.5.sp))
+            }
         }
     }
 }
 
-/** Tappable error (red stripes) or notice (blue stripes) line. */
+/** Tappable recessed OLED alert / info strip (zero candy stripes). */
 @Composable
 fun StudioStatusLine(
     error: String?,
@@ -215,27 +235,43 @@ fun StudioStatusLine(
         kind = kind,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .padding(horizontal = 14.dp, vertical = 3.dp)
             .testTag("cs_status_line"),
         onClick = dismiss,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
     ) {
-        Text(
-            text,
-            style = AcType.BodySmall.copy(color = if (kind == AcNoticeKind.ERROR) AcTokens.Red else AcTokens.Ink),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                Modifier
+                    .size(7.dp)
+                    .dropShadow(CircleShape, Shadow(radius = 5.dp, color = kind.indicator))
+                    .clip(CircleShape)
+                    .background(kind.indicator)
+            )
+            Text(
+                text = text,
+                style = AcType.Label.copy(
+                    color = if (kind == AcNoticeKind.ERROR) AcTokens.OpRed else AcTokens.DisplayInk,
+                    fontSize = 12.sp
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 }
 
-/** Progress notice (orange stripes) shown in place of the primary key while a real job runs (tag `cs_busy_box`). */
+/**
+ * Recessed pitch-black OP-1 OLED progress readout (`cs_busy_box`):
+ * Glowing orange pip + live substage label + measured numeral % + 16-cell segmented OP-1 progress meter.
+ */
 @Composable
 fun StudioProgressDisplay(
     label: String,
     progressFraction: Float?,
     modifier: Modifier = Modifier,
-    height: Dp = 58.dp,
+    height: Dp = 56.dp,
     tag: String = "cs_busy_box"
 ) {
     val target = (progressFraction ?: 0f).coerceIn(0f, 1f)
@@ -245,7 +281,7 @@ fun StudioProgressDisplay(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            animation = tween(durationMillis = 1400, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "busy_rail_scan"
@@ -255,59 +291,68 @@ fun StudioProgressDisplay(
         modifier = modifier
             .height(height)
             .testTag(tag),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Box(
+                Modifier
+                    .size(7.dp)
+                    .dropShadow(CircleShape, Shadow(radius = 5.dp, color = AcTokens.OpOrange))
+                    .clip(CircleShape)
+                    .background(AcTokens.OpOrange)
+            )
+            Text(
+                text = label,
+                style = AcType.Label.copy(color = AcTokens.DisplayInk, fontSize = 12.sp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (progressFraction != null) {
+                Text(
+                    text = "${(target * 100f).roundToInt()}%",
+                    style = AcType.numeral(17.sp).copy(color = AcTokens.DisplayInk),
+                    maxLines = 1
+                )
+            }
+        }
+        // 16-cell OP-1 / TX-6 segmented progress bar driven by real fraction + scan pulse on unlit cells.
+        val cells = 16
+        val litCells = if (progressFraction != null) (animatedState.value * cells).roundToInt().coerceIn(0, cells) else 0
+        val scanIdx = ((railScanState.value * (cells - litCells).coerceAtLeast(1)).toInt() + litCells).coerceIn(0, cells - 1)
         Box(
             Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .height(5.dp)
                 .drawBehind {
-                    val y = size.height - 2.dp.toPx()
-                    val stroke = 2.dp.toPx()
-                    drawLine(AcTokens.Hairline, Offset(0f, y), Offset(size.width, y), stroke)
-                    val filledW = if (progressFraction != null) size.width * animatedState.value else 0f
-                    if (filledW > 0f) {
-                        drawLine(AcTokens.Red, Offset(0f, y), Offset(filledW, y), stroke)
-                    }
-                    // Subtle live scan cue along the remaining track so long cloud renders visibly show active polling.
-                    val remain = (size.width - filledW).coerceAtLeast(0f)
-                    if (remain > 12.dp.toPx()) {
-                        val pulseW = (remain * 0.28f).coerceIn(18.dp.toPx(), 64.dp.toPx())
-                        val startX = filledW + (remain - pulseW) * railScanState.value
-                        drawLine(
-                            color = AcTokens.Red.copy(alpha = 0.42f),
-                            start = Offset(startX, y),
-                            end = Offset((startX + pulseW).coerceAtMost(size.width), y),
-                            strokeWidth = stroke
+                    val gap = 2.dp.toPx()
+                    val cellW = ((size.width - gap * (cells - 1)) / cells).coerceAtLeast(2f)
+                    for (i in 0 until cells) {
+                        val c = when {
+                            i < litCells -> AcTokens.OpOrange
+                            i == scanIdx -> AcTokens.OpOrange.copy(alpha = 0.55f)
+                            else -> AcTokens.MediaKeyLo
+                        }
+                        drawRoundRect(
+                            color = c,
+                            topLeft = Offset(i * (cellW + gap), 0f),
+                            size = Size(cellW, size.height),
+                            cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
                         )
                     }
                 }
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                ThinkingOrbSolving(size = 26.dp, tint = AcTokens.Ink)
-                Text(
-                    text = label,
-                    style = AcType.Label.copy(color = AcTokens.Ink),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (progressFraction != null) {
-                    Text("${(target * 100f).roundToInt()}%", style = AcType.numeral(20.sp).copy(color = AcTokens.Ink), maxLines = 1)
-                }
-            }
-        }
+        )
     }
 }
 
 /**
- * Bottom dock: optional [leading] media well / keys, then the screen's one [AcPrimaryKey]
- * (replaced by a [StudioProgressDisplay] while a real job runs).
+ * Bottom dock: optional [leading] OP-1 tile pair / well, then the screen's one [AcPrimaryKey]
+ * (replaced by [StudioProgressDisplay] while a real job runs).
  */
 @Composable
 fun StudioDock(
@@ -325,8 +370,8 @@ fun StudioDock(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 14.dp, top = 10.dp, end = 14.dp, bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(start = 14.dp, top = 6.dp, end = 14.dp, bottom = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         leading?.invoke(this)
@@ -350,10 +395,7 @@ fun StudioDock(
     }
 }
 
-/**
- * Bottom sheet surface on the light chassis: scrim, drag handle, Title row with a close key.
- * [fill] makes the sheet take the height below [topInset].
- */
+/** Bottom sheet surface on the hardware chassis. */
 @Composable
 fun StudioSheet(
     title: String,
@@ -370,7 +412,7 @@ fun StudioSheet(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(AcTokens.Ink.copy(alpha = 0.45f))
+                .background(Color.Black.copy(alpha = 0.52f))
                 .clickable(onClick = onDismiss)
         )
         Column(
@@ -378,20 +420,21 @@ fun StudioSheet(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .then(if (fill) Modifier.fillMaxSize().padding(top = topInset) else Modifier)
-                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 .background(AcTokens.Chassis)
+                .border(1.dp, AcTokens.Hairline, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 .then(modifier),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(20.dp),
+                    .height(18.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     Modifier
-                        .width(40.dp)
+                        .width(38.dp)
                         .height(4.dp)
                         .clip(RoundedCornerShape(2.dp))
                         .background(AcTokens.ChassisLo)
@@ -400,11 +443,11 @@ fun StudioSheet(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 18.dp, end = 10.dp),
+                    .padding(start = 16.dp, end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(title, style = AcType.Title)
                     if (subtitle != null) Text(subtitle, style = AcType.BodySmall)
                 }
@@ -421,15 +464,15 @@ fun StudioSheet(
     }
 }
 
-fun Modifier.hairlineBottom(color: androidx.compose.ui.graphics.Color = AcTokens.Hairline): Modifier = drawBehind {
+fun Modifier.hairlineBottom(color: Color = AcTokens.Hairline): Modifier = drawBehind {
     drawLine(color, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1.dp.toPx())
 }
 
-fun Modifier.hairlineTop(color: androidx.compose.ui.graphics.Color = AcTokens.Hairline): Modifier = drawBehind {
+fun Modifier.hairlineTop(color: Color = AcTokens.Hairline): Modifier = drawBehind {
     drawLine(color, Offset(0f, 0.5f), Offset(size.width, 0.5f), 1.dp.toPx())
 }
 
-/** Dual-lane level meter driven strictly by real persisted [peaks] at [positionMs], in a display. */
+/** Dual-lane TX-6 level meter driven strictly by real persisted [peaks] at [positionMs]. */
 @Composable
 fun StudioLevelMeter(
     peaks: List<Float>,
@@ -465,7 +508,7 @@ fun StudioLevelMeter(
                         val peak = y < redZoneY
                         fun c(lit: Boolean) = when {
                             lit && peak -> AcTokens.OpRed
-                            lit -> AcTokens.DisplayInk
+                            lit -> AcTokens.OpGreen
                             else -> AcTokens.MediaKey
                         }
                         drawRect(c(i < litL), Offset(0f, y), Size(laneW, barH))
@@ -477,8 +520,8 @@ fun StudioLevelMeter(
 }
 
 /**
- * Drag tick ruler drawn on a display: horizontal drag scrubs, left/right taps step
- * (`${tag}_dec` / `${tag}_inc`).
+ * Recessed fader slot with the sculpted 3D rectangular grooved fader cap (approved 2026-11-28):
+ * 3.5dp dark skirt, specular top edge, and 3 vertical grip grooves with glowing orange/red center index.
  */
 @Composable
 fun StudioTickRuler(
@@ -497,7 +540,7 @@ fun StudioTickRuler(
     AcDisplay(
         modifier = modifier
             .fillMaxWidth()
-            .height(66.dp)
+            .height(68.dp)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 detectHorizontalDragGestures(
@@ -521,67 +564,88 @@ fun StudioTickRuler(
             Modifier
                 .fillMaxSize()
                 .drawBehind {
-                    val padX = 14.dp.toPx()
+                    val padX = 16.dp.toPx()
                     val x0 = padX
                     val x1 = (size.width - padX).coerceAtLeast(x0 + 1f)
-                    val baseY = size.height - 6.dp.toPx()
-                    val trackY = baseY - 11.dp.toPx()
-                    // Recessed fader slot track (K.O. II / SIGMA style).
-                    drawLine(
-                        color = AcTokens.MediaKey,
-                        start = Offset(x0, trackY),
-                        end = Offset(x1, trackY),
-                        strokeWidth = 2.dp.toPx()
-                    )
-                    val ticks = 40
+                    val trackY = size.height - 18.dp.toPx()
+
+                    // Calibrated ticks flanking the recessed slot
+                    val ticks = 32
                     for (i in 0..ticks) {
                         val x = x0 + (x1 - x0) * (i.toFloat() / ticks)
                         val isCenter = centerDetent && i == ticks / 2
-                        val major = i % 5 == 0
-                        val h = when {
-                            isCenter -> 15.dp.toPx()
-                            major -> 10.dp.toPx()
-                            else -> 5.dp.toPx()
+                        val major = i % 4 == 0
+                        val halfH = when {
+                            isCenter -> 11.dp.toPx()
+                            major -> 7.dp.toPx()
+                            else -> 4.dp.toPx()
                         }
                         val tickColor = when {
                             !enabled -> AcTokens.MediaKey
-                            isCenter -> AcTokens.DisplayInk
-                            major -> AcTokens.OpGrey
+                            isCenter -> AcTokens.OpRed
+                            major -> AcTokens.OpGrey.copy(alpha = 0.75f)
                             else -> AcTokens.MediaKeyHi
                         }
                         drawLine(
                             tickColor,
-                            Offset(x, baseY - h),
-                            Offset(x, baseY),
+                            Offset(x, trackY - halfH),
+                            Offset(x, trackY + halfH),
                             if (isCenter) 1.5.dp.toPx() else 1.dp.toPx()
                         )
                     }
-                    val nx = x0 + (x1 - x0) * norm
-                    val needle = if (enabled) AcTokens.OpRed else AcTokens.OpGrey
-                    // Machined fader thumb cap riding on the slot with a red center notch.
-                    val capW = 10.dp.toPx()
-                    val capH = 18.dp.toPx()
-                    val capTop = trackY - capH / 2f
-                    val capLeft = (nx - capW / 2f).coerceIn(x0 - capW / 2f, x1 - capW / 2f)
+
+                    // Deep recessed black fader slot
+                    val slotH = 6.dp.toPx()
                     drawRoundRect(
-                        color = if (enabled) AcTokens.MediaKeyHi else AcTokens.MediaKey,
+                        color = Color.Black,
+                        topLeft = Offset(x0 - 4.dp.toPx(), trackY - slotH / 2f),
+                        size = Size((x1 - x0) + 8.dp.toPx(), slotH),
+                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                    )
+
+                    // Sculpted 3D Square/Rectangular Grooved Fader Cap
+                    val nx = x0 + (x1 - x0) * norm
+                    val capW = 20.dp.toPx()
+                    val capH = 26.dp.toPx()
+                    val skirt = 3.5.dp.toPx()
+                    val r = 4.5.dp.toPx()
+                    val capLeft = (nx - capW / 2f).coerceIn(x0 - capW / 2f, x1 - capW / 2f)
+                    val capTop = trackY - capH / 2f
+
+                    // Hard 3D bottom skirt
+                    drawRoundRect(
+                        color = Color(0xFF050507),
+                        topLeft = Offset(capLeft, capTop + skirt),
+                        size = Size(capW, capH),
+                        cornerRadius = CornerRadius(r, r)
+                    )
+                    // Machined cap body gradient
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            0f to Color(0xFF3E3E46),
+                            1f to Color(0xFF222227),
+                            startY = capTop,
+                            endY = capTop + capH
+                        ),
                         topLeft = Offset(capLeft, capTop),
                         size = Size(capW, capH),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                        cornerRadius = CornerRadius(r, r)
                     )
+                    // Specular top highlight
                     drawLine(
-                        color = needle,
-                        start = Offset(nx, capTop + 2.dp.toPx()),
-                        end = Offset(nx, capTop + capH - 2.dp.toPx()),
-                        strokeWidth = 1.8.dp.toPx()
+                        color = Color.White.copy(alpha = 0.28f),
+                        start = Offset(capLeft + 3.dp.toPx(), capTop + 1.dp.toPx()),
+                        end = Offset(capLeft + capW - 3.dp.toPx(), capTop + 1.dp.toPx()),
+                        strokeWidth = 1.dp.toPx()
                     )
-                    val tri = Path().apply {
-                        moveTo(nx, capTop - 1.dp.toPx())
-                        lineTo(nx - 3.dp.toPx(), capTop - 5.dp.toPx())
-                        lineTo(nx + 3.dp.toPx(), capTop - 5.dp.toPx())
-                        close()
-                    }
-                    drawPath(tri, needle)
+                    // 3 Vertical grip grooves: center glowing orange/red index + flanking grooves
+                    val gTop = capTop + 4.dp.toPx()
+                    val gBot = capTop + capH - 4.dp.toPx()
+                    val centerX = capLeft + capW / 2f
+                    val grooveOffset = 4.dp.toPx()
+                    drawLine(Color.White.copy(alpha = 0.20f), Offset(centerX - grooveOffset, gTop), Offset(centerX - grooveOffset, gBot), 1.2.dp.toPx())
+                    drawLine(if (enabled) AcTokens.OpOrange else AcTokens.OpGrey, Offset(centerX, gTop), Offset(centerX, gBot), 2.dp.toPx())
+                    drawLine(Color.White.copy(alpha = 0.20f), Offset(centerX + grooveOffset, gTop), Offset(centerX + grooveOffset, gBot), 1.2.dp.toPx())
                 }
         )
         Row(Modifier.fillMaxSize()) {
@@ -608,16 +672,23 @@ fun StudioTickRuler(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(label.uppercase(), style = AcType.Caption.copy(color = AcTokens.OpGrey), maxLines = 1)
-            Text(
-                valueText,
-                style = AcType.numeral(15.sp).copy(color = if (enabled) AcTokens.DisplayInk else AcTokens.OpGrey),
-                maxLines = 1,
-                modifier = Modifier.testTag("${tag}_value")
-            )
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.Black)
+                    .border(0.75.dp, AcTokens.MediaKey, CircleShape)
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    valueText,
+                    style = AcType.Caption.copy(color = if (enabled) AcTokens.DisplayInk else AcTokens.OpGrey, fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    modifier = Modifier.testTag("${tag}_value")
+                )
+            }
         }
     }
 }
 
-/** Vertical gap helper. */
 @Composable
 fun ColumnScope.Gap(height: Dp) = Spacer(Modifier.height(height))

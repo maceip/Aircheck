@@ -1,11 +1,18 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,13 +30,13 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.sharp.Add
 import androidx.compose.material.icons.sharp.ChevronRight
 import androidx.compose.material.icons.sharp.Layers
 import androidx.compose.material3.Icon
@@ -43,39 +50,51 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.example.R
 import com.example.data.BrandChannel
 import com.example.data.HardwareTheme
+import com.example.data.local.CasMediaStore
 import com.example.ui.RigConnectionStatus
 import com.example.ui.StudioUiState
-import com.example.ui.clipstudio.SectionCaption
-import com.example.ui.clipstudio.StudioStatusLine
 import com.example.ui.clipstudio.StudioToast
-import com.example.ui.clipstudio.hairlineBottom
 import com.example.ui.design.AcCard
+import com.example.ui.design.AcDisplay
+import com.example.ui.design.AcEngravedBracket
 import com.example.ui.design.AcField
 import com.example.ui.design.AcKey
 import com.example.ui.design.AcKeySize
+import com.example.ui.design.AcKoPad
+import com.example.ui.design.AcKoPadTone
 import com.example.ui.design.AcLed
+import com.example.ui.design.AcOpTile
+import com.example.ui.design.AcOpTileGrid
 import com.example.ui.design.AcTokens
+import com.example.ui.design.AcTxTogglePill
 import com.example.ui.design.AcType
-import androidx.compose.foundation.shape.CircleShape
 
 /**
- * Tactile Studio Settings sheet aligned to the Clip Studio hardware design system:
- * design v2 keys and cards grouped as Video / On this phone / Mac Studio / Overlays / Storage, live
- * HeyGen look & voice/video provider controls with immediate feedback, and zero flat Material cards.
+ * Identity-First Hardware Studio Settings (v3.2 approved by Ryan 2026-11-28):
+ * 01 · Talking Head Photo (enshrined top-level avatar bank above all providers)
+ * 02 · Voice Model (K.O. II mechanical pad bank)
+ * 03 · Image & Video Gen Providers Active (TX-6 orange-bar multi-toggles)
+ * 04 · TTS Providers Active (TX-6 orange-bar multi-toggles)
+ * 05 · On This Phone / Overlays / Activity
+ * 06 · Chassis Finish (relocated from top header!) & Mac Studio Rig
  */
 @Composable
 fun SystemDeckSheet(
@@ -96,13 +115,16 @@ fun SystemDeckSheet(
     onSelectHeygenEngine: ((String) -> Unit)? = null,
     onSelectHeygenResolution: ((String) -> Unit)? = null,
     onSaveHeygenMotionPrompt: ((String) -> Unit)? = null,
+    casStore: CasMediaStore? = null,
+    onImportAvatarPhoto: ((Uri) -> Unit)? = null,
+    onSelectCustomAvatarPhoto: ((String) -> Unit)? = null,
+    onToggleVideoBackendActive: ((String) -> Unit)? = null,
+    onToggleVoiceBackendActive: ((String) -> Unit)? = null,
     onShowToast: ((String) -> Unit)? = null,
     onDismissToast: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val activeChannel = uiState.settings.brandChannel
     val rigHealth = uiState.rigHealth
-
     var rigUrlDraft by remember(uiState.settings.tailscaleRigUrl) {
         mutableStateOf(uiState.settings.tailscaleRigUrl)
     }
@@ -124,11 +146,12 @@ fun SystemDeckSheet(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Clean top header: ONLY Title + Close SIGMA pocket key (NO theme switcher in top bar!).
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -154,11 +177,10 @@ fun SystemDeckSheet(
                     .fillMaxWidth()
                     .widthIn(max = 640.dp)
                     .testTag("system_deck_lazy_list"),
-                contentPadding = PaddingValues(start = 12.dp, top = 6.dp, end = 12.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(start = 14.dp, top = 4.dp, end = 14.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Direct jump to revamped Newsroom Overlays Editor
-                // Voice engine & HeyGen avatar/engine/quality controls (live from Mac Studio rig)
+                // 01–04: Identity-First Photo Avatar, Voice Model, and Active Provider Pools
                 if (onLoadStudioOptions != null &&
                     onSelectVoiceBackend != null &&
                     onSelectHeygenLook != null &&
@@ -167,9 +189,9 @@ fun SystemDeckSheet(
                     onSaveHeygenMotionPrompt != null
                 ) {
                     item(key = "voice_heygen_card") {
-                        SettingsGroupCaption("Video")
-                        VoiceAndHeygenCard(
+                        IdentityAndProviderPoolsSection(
                             uiState = uiState,
+                            casStore = casStore,
                             onLoadOptions = onLoadStudioOptions,
                             onSelectVoiceBackend = onSelectVoiceBackend,
                             onSelectVideoBackend = onSelectVideoBackend ?: {},
@@ -177,54 +199,77 @@ fun SystemDeckSheet(
                             onSelectHeygenEngine = onSelectHeygenEngine,
                             onSelectHeygenResolution = onSelectHeygenResolution,
                             onSaveMotionPrompt = onSaveHeygenMotionPrompt,
+                            onImportAvatarPhoto = onImportAvatarPhoto,
+                            onSelectCustomAvatarPhoto = onSelectCustomAvatarPhoto,
+                            onToggleVideoBackendActive = onToggleVideoBackendActive,
+                            onToggleVoiceBackendActive = onToggleVoiceBackendActive,
                             onUnavailableClick = { msg -> onShowToast?.invoke(msg) }
                         )
                     }
                 }
 
-                // On-device drafting models (AICore system model + downloadable Gemma fallback)
+                // 05 · On This Phone
                 if (onDeviceModels != null) {
                     item(key = "on_device_models_card") {
-                        SettingsGroupCaption("On this phone")
-                        onDeviceModels()
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AcEngravedBracket("On this phone")
+                            onDeviceModels()
+                        }
                     }
                 }
 
-                // Hardware finish (Light aluminum vs Stealth Black vs Auto)
+                // Overlays jump
+                item(key = "newsroom_studio_entry") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AcEngravedBracket("Overlays")
+                        AcCard(
+                            onClick = onOpenNewsroomStudio,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("open_newsroom_studio_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(Icons.Sharp.Layers, contentDescription = null, tint = AcTokens.Ink, modifier = Modifier.size(20.dp))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("Newsroom Overlays Editor", style = AcType.Body)
+                                    Text("Chyrons, corner bug, callout cards & live backdrop", style = AcType.BodySmall)
+                                }
+                                Icon(Icons.Sharp.ChevronRight, contentDescription = null, tint = AcTokens.Ink2, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
+
+                // Activity log
+                if (onLoadActivity != null) {
+                    item(key = "activity_card") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AcEngravedBracket("Activity")
+                            ActivityLogCard(loadLogs = onLoadActivity)
+                        }
+                    }
+                }
+
+                // Relocated Chassis Finish (moved out of top bar down to bottom section per Pin #3!)
                 if (onSelectHardwareTheme != null) {
                     item(key = "hardware_theme_card") {
-                        SettingsGroupCaption("Appearance")
-                        AcCard(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("hardware_theme_card"),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .hairlineBottom()
-                                    .padding(bottom = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("CHASSIS FINISH", style = AcType.Caption)
-                                Text(
-                                    uiState.settings.hardwareTheme.label.uppercase(),
-                                    style = AcType.Caption.copy(color = AcTokens.Ink),
-                                    maxLines = 1
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
+                            AcEngravedBracket("Chassis finish")
+                            AcOpTileGrid(modifier = Modifier.fillMaxWidth()) {
                                 HardwareTheme.entries.forEach { theme ->
-                                    AcKey(
+                                    AcOpTile(
                                         label = theme.label,
                                         onClick = { onSelectHardwareTheme(theme) },
                                         selected = uiState.settings.hardwareTheme == theme,
-                                        size = AcKeySize.Small,
+                                        height = 42.dp,
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("hardware_theme_${theme.wireValue}")
@@ -235,167 +280,140 @@ fun SystemDeckSheet(
                     }
                 }
 
-                // Studio Server Connection
+                // Mac Studio Rig Connection
                 item(key = "studio_server_card") {
-                    SettingsGroupCaption("Mac Studio")
-                    AcCard(
-                        modifier = Modifier
-                            .fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .hairlineBottom()
-                                .padding(bottom = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AcEngravedBracket("Mac Studio rig")
+                        AcCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("MAC STUDIO SERVER", style = AcType.Caption)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            AcDisplay(
+                                radius = 7.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, AcTokens.MediaKey, RoundedCornerShape(7.dp))
                             ) {
-                                AcLed(on = rigHealth.status == RigConnectionStatus.ONLINE, size = 7.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("MAC STUDIO SERVER", style = AcType.Caption.copy(color = AcTokens.OpGrey))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        AcLed(
+                                            on = rigHealth.status == RigConnectionStatus.ONLINE,
+                                            size = 7.dp,
+                                            activeColor = AcTokens.OpGreen
+                                        )
+                                        Text(
+                                            text = rigStatusLabel,
+                                            style = AcType.Caption.copy(
+                                                color = when (rigHealth.status) {
+                                                    RigConnectionStatus.ONLINE -> AcTokens.OpGreen
+                                                    RigConnectionStatus.ERROR -> AcTokens.OpRed
+                                                    else -> AcTokens.OpGrey
+                                                }
+                                            ),
+                                            maxLines = 1,
+                                            modifier = Modifier.testTag("rig_connection_status_label")
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AcField(
+                                    value = rigUrlDraft,
+                                    onValueChange = { rigUrlDraft = it },
+                                    singleLine = true,
+                                    placeholder = "http://10.0.0.242:8443",
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("tailscale_rig_url_input")
+                                )
+                                AcKey(
+                                    label = "Save",
+                                    onClick = { onSaveTailscaleRigUrl(rigUrlDraft) },
+                                    size = AcKeySize.Small,
+                                    modifier = Modifier.testTag("save_tailscale_url_button")
+                                )
+                            }
+
+                            AcKey(
+                                onClick = { onTestRigConnection(rigUrlDraft) },
+                                enabled = rigHealth.status != RigConnectionStatus.CHECKING,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                size = AcKeySize.Small,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("test_rig_connection_button")
+                            ) { tint ->
+                                Icon(
+                                    imageVector = Icons.Filled.NetworkCheck,
+                                    contentDescription = null,
+                                    tint = tint,
+                                    modifier = Modifier.size(17.dp)
+                                )
                                 Text(
-                                    text = rigStatusLabel,
-                                    style = AcType.Caption.copy(color = when (rigHealth.status) {
-                                            RigConnectionStatus.ONLINE -> AcTokens.Ink
-                                            RigConnectionStatus.CHECKING -> AcTokens.Ink2
-                                            RigConnectionStatus.ERROR -> AcTokens.Red
-                                            RigConnectionStatus.IDLE -> AcTokens.Ink2
-                                        }),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.testTag("rig_connection_status_label")
+                                    text = if (rigHealth.status == RigConnectionStatus.CHECKING) "Checking connection…" else "Test connection",
+                                    style = AcType.Label.copy(color = tint)
+                                )
+                            }
+
+                            val rigError = rigHealth.errorMessage
+                            if (rigHealth.status == RigConnectionStatus.ERROR && !rigError.isNullOrBlank()) {
+                                Text(
+                                    text = rigError,
+                                    style = AcType.BodySmall.copy(color = AcTokens.Red),
+                                    modifier = Modifier.testTag("rig_connection_error_label")
                                 )
                             }
                         }
+                    }
+                }
 
-                        Row(
+                // Storage
+                item(key = "storage_card") {
+                    val mbUsed = uiState.casTotalBytes / (1024.0 * 1024.0)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AcEngravedBracket("Storage")
+                        AcCard(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            AcField(
-                                value = rigUrlDraft,
-                                onValueChange = { rigUrlDraft = it },
-                                singleLine = true,
-                                placeholder = "http://10.0.0.242:8443",
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("tailscale_rig_url_input")
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("LOCAL VIDEO CACHE", style = AcType.Caption)
+                                Text(
+                                    text = "${"%.1f".format(mbUsed)} MB",
+                                    style = AcType.Label.copy(color = AcTokens.Ink2),
+                                    modifier = Modifier.testTag("cas_cache_size_label")
+                                )
+                            }
                             AcKey(
-                                label = "Save",
-                                onClick = { onSaveTailscaleRigUrl(rigUrlDraft) },
+                                onClick = onClearCasCache,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                                 size = AcKeySize.Small,
                                 modifier = Modifier
-                                    .testTag("save_tailscale_url_button")
-                            )
-                        }
-
-                        AcKey(
-                            onClick = { onTestRigConnection(rigUrlDraft) },
-                            enabled = rigHealth.status != RigConnectionStatus.CHECKING,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                            size = AcKeySize.Small,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("test_rig_connection_button")
-                        ) { tint ->
-                            Icon(
-                                imageVector = Icons.Filled.NetworkCheck,
-                                contentDescription = null,
-                                tint = tint,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Text(
-                                text = if (rigHealth.status == RigConnectionStatus.CHECKING) {
-                                    "Checking connection…"
-                                } else {
-                                    "Test connection"
-                                },
-                                style = AcType.Label.copy(color = tint)
-                            )
-                        }
-
-                        val rigError = rigHealth.errorMessage
-                        if (rigHealth.status == RigConnectionStatus.ERROR && !rigError.isNullOrBlank()) {
-                            Text(
-                                text = rigError,
-                                style = AcType.BodySmall.copy(color = AcTokens.Red),
-                                modifier = Modifier.testTag("rig_connection_error_label")
-                            )
-                        }
-                    }
-                }
-
-                // Activity log
-                if (onLoadActivity != null) {
-                    item(key = "activity_card") {
-                        ActivityLogCard(loadLogs = onLoadActivity)
-                    }
-                }
-
-                item(key = "newsroom_studio_entry") {
-                    SettingsGroupCaption("Overlays")
-                    AcCard(
-                        onClick = onOpenNewsroomStudio,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("open_newsroom_studio_button")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(Icons.Sharp.Layers, contentDescription = null, tint = AcTokens.Ink, modifier = Modifier.size(20.dp))
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("Newsroom Overlays Editor", style = AcType.Body)
-                                Text("Edit broadcast labels, chyrons, cards & live studio look", style = AcType.BodySmall)
+                                    .fillMaxWidth()
+                                    .testTag("clear_cas_cache_button")
+                            ) { tint ->
+                                Icon(Icons.Filled.DeleteSweep, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
+                                Text("Clear cached files", style = AcType.Label.copy(color = tint))
                             }
-                            Icon(Icons.Sharp.ChevronRight, contentDescription = null, tint = AcTokens.Ink2, modifier = Modifier.size(20.dp))
-                        }
-                    }
-                }
-
-                // Storage & Reset
-                item(key = "storage_card") {
-                    SettingsGroupCaption("Storage")
-                    val mbUsed = uiState.casTotalBytes / (1024.0 * 1024.0)
-                    AcCard(
-                        modifier = Modifier
-                            .fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("LOCAL VIDEO CACHE", style = AcType.Caption)
-                            Text(
-                                text = "${"%.1f".format(mbUsed)} MB",
-                                style = AcType.Label.copy(color = AcTokens.Ink2),
-                                modifier = Modifier.testTag("cas_cache_size_label")
-                            )
-                        }
-                        AcKey(
-                            onClick = onClearCasCache,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                            size = AcKeySize.Small,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("clear_cas_cache_button")
-                        ) { tint ->
-                            Icon(
-                                imageVector = Icons.Filled.DeleteSweep,
-                                contentDescription = null,
-                                tint = tint,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Text("Clear cached files", style = AcType.Label.copy(color = tint))
                         }
                     }
                 }
@@ -405,6 +423,428 @@ fun SystemDeckSheet(
         StudioToast(
             message = uiState.toastMessage,
             onDismiss = onDismissToast
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun IdentityAndProviderPoolsSection(
+    uiState: StudioUiState,
+    casStore: CasMediaStore?,
+    onLoadOptions: (refresh: Boolean) -> Unit,
+    onSelectVoiceBackend: (String) -> Unit,
+    onSelectVideoBackend: (String) -> Unit,
+    onSelectHeygenLook: (String) -> Unit,
+    onSelectHeygenEngine: (String) -> Unit,
+    onSelectHeygenResolution: (String) -> Unit,
+    onSaveMotionPrompt: (String) -> Unit,
+    onImportAvatarPhoto: ((Uri) -> Unit)?,
+    onSelectCustomAvatarPhoto: ((String) -> Unit)?,
+    onToggleVideoBackendActive: ((String) -> Unit)?,
+    onToggleVoiceBackendActive: ((String) -> Unit)?,
+    onUnavailableClick: (String) -> Unit
+) {
+    val settings = uiState.settings
+    val options = uiState.studioRigOptions
+    var motionDraft by remember(settings.heygenMotionPrompt) {
+        mutableStateOf(settings.heygenMotionPrompt)
+    }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) onImportAvatarPhoto?.invoke(uri)
+    }
+
+    LaunchedEffect(Unit) {
+        if (uiState.studioRigOptions == null && !uiState.isLoadingStudioOptions) {
+            onLoadOptions(false)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("voice_heygen_card"),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // =====================================================================
+        // 01 · TALKING HEAD PHOTO (ENSHRINED TOP-LEVEL AVATAR BANK)
+        // =====================================================================
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AcEngravedBracket("01 · Talking head photo", modifier = Modifier.weight(1f))
+            AcKey(
+                onClick = { onLoadOptions(true) },
+                enabled = !uiState.isLoadingStudioOptions,
+                size = AcKeySize.Small,
+                circle = true,
+                modifier = Modifier.testTag("studio_options_refresh_button")
+            ) { tint ->
+                Icon(Icons.Filled.Refresh, contentDescription = "Refresh options", tint = tint, modifier = Modifier.size(16.dp))
+            }
+        }
+
+        val err = uiState.studioOptionsError
+        if (!err.isNullOrBlank()) {
+            Text(
+                text = err,
+                style = AcType.BodySmall.copy(color = AcTokens.Red),
+                modifier = Modifier.testTag("studio_options_error")
+            )
+        }
+
+        val activeCustomSha = (uiState.activeProject.stageConfig.photoSha ?: settings.persona.defaultPhotoSha)
+            .takeIf { !it.isNullOrBlank() }
+        val activeLookId = settings.heygenLookId.ifBlank {
+            if (activeCustomSha == null) options?.defaultHeygenLookId.orEmpty() else ""
+        }
+        val customFiles = remember(settings.savedAvatarPhotoShas, activeCustomSha, casStore) {
+            val allShas = (listOfNotNull(activeCustomSha) + settings.savedAvatarPhotoShas).distinct()
+            allShas.mapNotNull { sha ->
+                val f = casStore?.fileForSha(sha, "jpg")
+                if (f != null && f.isFile) sha to f else null
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .testTag("settings_photo_bank"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Custom Phone Portrait Tiles
+            customFiles.forEachIndexed { idx, (sha, file) ->
+                val selected = settings.heygenLookId.isBlank() && activeCustomSha == sha
+                AvatarPortraitTile(
+                    label = if (idx == 0) "Phone Photo" else "Photo ${idx + 1}",
+                    model = file,
+                    selected = selected,
+                    onClick = { onSelectCustomAvatarPhoto?.invoke(sha) },
+                    modifier = Modifier.testTag("custom_avatar_$sha")
+                )
+            }
+            // Synced Studio Portrait Tiles (bridged automatically across HeyGen + MLX!)
+            options?.heygenLooks.orEmpty().forEach { look ->
+                val selected = activeLookId == look.id && (settings.heygenLookId.isNotBlank() || activeCustomSha == null)
+                AvatarPortraitTile(
+                    label = look.name,
+                    model = look.previewImageUrl.ifBlank { null },
+                    selected = selected,
+                    onClick = { onSelectHeygenLook(look.id) },
+                    modifier = Modifier.testTag("heygen_look_${look.id}")
+                )
+            }
+            // [+ Add Photo] Tile
+            if (onImportAvatarPhoto != null) {
+                AvatarAddTile(
+                    onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    modifier = Modifier.testTag("settings_add_avatar_photo")
+                )
+            }
+        }
+
+        if (options == null) {
+            Text(
+                text = if (uiState.isLoadingStudioOptions) {
+                    "Syncing studio voices & active providers from Mac Studio…"
+                } else {
+                    "Connect to Mac Studio and tap Refresh to sync voices & providers."
+                },
+                style = AcType.BodySmall.copy(color = AcTokens.Ink2)
+            )
+        } else {
+            // =================================================================
+            // 02 · VOICE MODEL [x] [y] [z] (EP-133 K.O. II Mechanical Pad Bank)
+            // =================================================================
+            AcEngravedBracket("02 · Voice model")
+            val voicePads = options.voiceBackends
+            voicePads.chunked(3).forEachIndexed { rIdx, row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    row.forEachIndexed { cIdx, opt ->
+                        val vIdx = rIdx * 3 + cIdx + 1
+                        val selected = settings.rigVoiceBackend.equals(opt.id, ignoreCase = true)
+                        AcKoPad(
+                            indexTag = "V$vIdx",
+                            label = opt.label,
+                            ledLabel = if (selected) "ACTIVE" else opt.id.take(6),
+                            tone = if (cIdx == 2) AcKoPadTone.CHARCOAL else AcKoPadTone.ASH,
+                            selected = selected,
+                            onClick = {
+                                if (!opt.available) {
+                                    onUnavailableClick("${opt.label} unavailable: ${opt.detail.ifBlank { "not configured on rig" }}")
+                                } else {
+                                    onSelectVoiceBackend(opt.id)
+                                }
+                            },
+                            keyHeight = 44.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("voice_backend_${opt.id}")
+                        )
+                    }
+                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+
+            // =================================================================
+            // 03 · IMAGE & VIDEO GEN PROVIDERS ACTIVE {x, y, z} (TX-6 Switches)
+            // =================================================================
+            val activeVideoBackend = settings.rigVideoBackend.ifBlank { options.defaultVideoBackend }
+            val activeVideoOption = options.videoBackends.firstOrNull {
+                it.id.equals(activeVideoBackend, ignoreCase = true)
+            }
+            if (options.videoBackends.isNotEmpty()) {
+                AcEngravedBracket("03 · Image & video gen active")
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    options.videoBackends.forEach { vOpt ->
+                        val inPool = vOpt.available && vOpt.id.lowercase() !in settings.disabledVideoBackends
+                        val isPrimary = activeVideoBackend.equals(vOpt.id, ignoreCase = true)
+                        val lit = if (onToggleVideoBackendActive != null) (inPool && (isPrimary || settings.disabledVideoBackends.isNotEmpty() || vOpt.available)) else isPrimary
+                        AcTxTogglePill(
+                            label = vOpt.label,
+                            active = lit && vOpt.available,
+                            onClick = {
+                                if (!vOpt.available) {
+                                    onUnavailableClick("${vOpt.label} unavailable: ${vOpt.detail.ifBlank { "not configured on rig" }}")
+                                } else if (!isPrimary) {
+                                    // Selecting a provider activates it in the pool and routes head renders through it.
+                                    if (vOpt.id.lowercase() in settings.disabledVideoBackends) {
+                                        onToggleVideoBackendActive?.invoke(vOpt.id)
+                                    } else {
+                                        onSelectVideoBackend(vOpt.id)
+                                    }
+                                } else if (onToggleVideoBackendActive != null) {
+                                    onToggleVideoBackendActive(vOpt.id)
+                                }
+                            },
+                            modifier = Modifier.testTag("video_backend_${vOpt.id}")
+                        )
+                    }
+                }
+
+                if (!activeVideoBackend.equals("heygen", ignoreCase = true)) {
+                    val detail = activeVideoOption?.detail.orEmpty()
+                    if (detail.isNotBlank()) {
+                        Text(
+                            text = detail,
+                            style = AcType.Caption.copy(color = AcTokens.Ink2),
+                            modifier = Modifier.testTag("video_backend_active_detail")
+                        )
+                    }
+                    if (activeVideoBackend.equals("longcat_avatar_mlx", ignoreCase = true)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AcField(
+                                value = motionDraft,
+                                onValueChange = { motionDraft = it },
+                                singleLine = true,
+                                placeholder = "Scene prompt (optional)…",
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("longcat_scene_prompt_input")
+                            )
+                            AcKey(
+                                label = "Save",
+                                onClick = { onSaveMotionPrompt(motionDraft) },
+                                size = AcKeySize.Small,
+                                modifier = Modifier.testTag("longcat_scene_prompt_save")
+                            )
+                        }
+                    }
+                } else {
+                    // Compact engine / quality / motion controls when HeyGen is routing
+                    val activeEngine = settings.heygenEngine.ifBlank { options.defaultHeygenEngine }
+                    val activeLook = options.heygenLooks.firstOrNull { it.id == activeLookId }
+                    val supportedForLook = activeLook?.supportedEngines.orEmpty()
+                    if (options.heygenEngines.isNotEmpty()) {
+                        AcOpTileGrid(modifier = Modifier.fillMaxWidth()) {
+                            options.heygenEngines.forEach { eng ->
+                                val selected = activeEngine.equals(eng.id, ignoreCase = true)
+                                val eligible = supportedForLook.isEmpty() || supportedForLook.contains(eng.id)
+                                AcOpTile(
+                                    label = eng.label,
+                                    selected = selected,
+                                    onClick = {
+                                        if (!eligible) onUnavailableClick("${eng.label} is not supported by the selected look")
+                                        else onSelectHeygenEngine(eng.id)
+                                    },
+                                    height = 38.dp,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("heygen_engine_${eng.id}")
+                                )
+                            }
+                        }
+                    }
+                    val engineResolutions = options.heygenEngines
+                        .firstOrNull { it.id.equals(activeEngine, ignoreCase = true) }
+                        ?.resolutions
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: listOf("1080p")
+                    val activeRes = settings.heygenResolution.ifBlank { options.defaultHeygenResolution }
+                    AcOpTileGrid(modifier = Modifier.fillMaxWidth()) {
+                        engineResolutions.forEach { res ->
+                            AcOpTile(
+                                label = res.uppercase(),
+                                selected = activeRes.equals(res, ignoreCase = true),
+                                onClick = { onSelectHeygenResolution(res) },
+                                height = 36.dp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("heygen_res_$res")
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AcField(
+                            value = motionDraft,
+                            onValueChange = { motionDraft = it },
+                            singleLine = true,
+                            placeholder = "Motion prompt (optional)…",
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("heygen_motion_prompt_input")
+                        )
+                        AcKey(
+                            label = "Save",
+                            onClick = { onSaveMotionPrompt(motionDraft) },
+                            size = AcKeySize.Small,
+                            modifier = Modifier.testTag("heygen_motion_prompt_save")
+                        )
+                    }
+                }
+            }
+
+            // =================================================================
+            // 04 · TTS PROVIDERS ACTIVE {x, y, z} (TX-6 Multi-Toggle Switches)
+            // =================================================================
+            if (options.voiceBackends.isNotEmpty()) {
+                AcEngravedBracket("04 · TTS providers active")
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    options.voiceBackends.filterNot { it.id == "auto" }.forEach { vOpt ->
+                        val active = vOpt.available && vOpt.id.lowercase() !in settings.disabledVoiceBackends
+                        AcTxTogglePill(
+                            label = vOpt.label,
+                            active = active,
+                            onClick = {
+                                if (!vOpt.available) {
+                                    onUnavailableClick("${vOpt.label} unavailable: ${vOpt.detail.ifBlank { "not configured on rig" }}")
+                                } else if (onToggleVoiceBackendActive != null) {
+                                    onToggleVoiceBackendActive(vOpt.id)
+                                } else {
+                                    onSelectVoiceBackend(vOpt.id)
+                                }
+                            },
+                            modifier = Modifier.testTag("tts_pool_${vOpt.id}")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AvatarPortraitTile(
+    label: String,
+    model: Any?,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(9.dp)
+    val bg = if (selected) AcTokens.KoOrange else AcTokens.Ui
+    val fg = if (selected) Color.White else AcTokens.Ink
+    val skirt = if (selected) AcTokens.KoOrangeSkirt else AcTokens.ChassisLo
+    Column(
+        modifier = modifier
+            .width(86.dp)
+            .dropShadow(shape, Shadow(radius = 4.dp, color = Color.Black.copy(alpha = if (AcTokens.isDark) 0.65f else 0.18f), offset = DpOffset(0.dp, 2.5.dp)))
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, skirt, shape)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        AcDisplay(
+            radius = 6.dp,
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+        ) {
+            if (model != null) {
+                AsyncImage(
+                    model = model,
+                    contentDescription = label,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+        Text(
+            text = label,
+            style = AcType.Caption.copy(color = fg, fontWeight = FontWeight.SemiBold, fontSize = 9.5.sp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun AvatarAddTile(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(9.dp)
+    Column(
+        modifier = modifier
+            .width(82.dp)
+            .clip(shape)
+            .background(AcTokens.Ui)
+            .border(1.dp, AcTokens.Hairline, shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        AcDisplay(
+            radius = 6.dp,
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+        ) {
+            Icon(Icons.Sharp.Add, contentDescription = "Add talking head photo", tint = AcTokens.DisplayInk, modifier = Modifier.size(22.dp))
+        }
+        Text(
+            text = "ADD PHOTO",
+            style = AcType.Caption.copy(color = AcTokens.Ink, fontWeight = FontWeight.SemiBold, fontSize = 9.sp),
+            maxLines = 1
         )
     }
 }
@@ -441,8 +881,8 @@ private fun ActivityLogCard(loadLogs: suspend () -> List<String>) {
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 200.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(AcTokens.Chassis)
+                .clip(RoundedCornerShape(8.dp))
+                .background(AcTokens.Display)
                 .verticalScroll(rememberScrollState())
                 .padding(10.dp)
                 .testTag("activity_log_scroll")
@@ -450,15 +890,12 @@ private fun ActivityLogCard(loadLogs: suspend () -> List<String>) {
             if (lines.isEmpty()) {
                 Text(
                     text = if (loading) "Loading…" else "No activity yet.",
-                    style = AcType.BodySmall.copy(color = AcTokens.Ink2)
+                    style = AcType.BodySmall.copy(color = AcTokens.OpGrey)
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     lines.takeLast(120).forEach { line ->
-                        Text(
-                            text = line,
-                            style = AcType.Caption.copy(color = AcTokens.Ink2)
-                        )
+                        Text(text = line, style = AcType.Caption.copy(color = AcTokens.DisplayInk))
                     }
                 }
             }
@@ -473,416 +910,4 @@ private fun ActivityLogCard(loadLogs: suspend () -> List<String>) {
                 .testTag("activity_refresh_button")
         )
     }
-}
-
-/**
- * Tactile rig-backed Voice & HeyGen Video controls.
- * Every selectable button uses sculpted neumorphic keys with glowing LED status dots,
- * and unavailable backends explain why they are unavailable on tap instead of feeling dead.
- */
-@Composable
-private fun VoiceAndHeygenCard(
-    uiState: StudioUiState,
-    onLoadOptions: (refresh: Boolean) -> Unit,
-    onSelectVoiceBackend: (String) -> Unit,
-    onSelectVideoBackend: (String) -> Unit,
-    onSelectHeygenLook: (String) -> Unit,
-    onSelectHeygenEngine: (String) -> Unit,
-    onSelectHeygenResolution: (String) -> Unit,
-    onSaveMotionPrompt: (String) -> Unit,
-    onUnavailableClick: (String) -> Unit
-) {
-    val settings = uiState.settings
-    val options = uiState.studioRigOptions
-    var motionDraft by remember(settings.heygenMotionPrompt) {
-        mutableStateOf(settings.heygenMotionPrompt)
-    }
-
-    LaunchedEffect(Unit) {
-        if (uiState.studioRigOptions == null && !uiState.isLoadingStudioOptions) {
-            onLoadOptions(false)
-        }
-    }
-
-    AcCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("voice_heygen_card"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("VOICE & AVATAR VIDEO", style = AcType.Caption)
-            AcKey(
-                onClick = { onLoadOptions(true) },
-                enabled = !uiState.isLoadingStudioOptions,
-                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
-                size = AcKeySize.Small,
-                modifier = Modifier
-                    .testTag("studio_options_refresh_button")
-            ) { tint ->
-                Icon(
-                    imageVector = Icons.Filled.Refresh,
-                    contentDescription = "Refresh options",
-                    tint = tint,
-                    modifier = Modifier.size(14.dp)
-                )
-                Text(
-                    text = if (uiState.isLoadingStudioOptions) "Loading…" else "Refresh",
-                    style = AcType.Caption.copy(color = tint)
-                )
-            }
-        }
-
-        val err = uiState.studioOptionsError
-        if (!err.isNullOrBlank()) {
-            Text(
-                text = err,
-                style = AcType.BodySmall.copy(color = AcTokens.Red),
-                modifier = Modifier.testTag("studio_options_error")
-            )
-        }
-
-        if (options == null) {
-            Text(
-                text = if (uiState.isLoadingStudioOptions) {
-                    "Loading live voice & HeyGen options from Mac Studio…"
-                } else {
-                    "Connect to Mac Studio and tap Refresh to load voice engines & HeyGen looks."
-                },
-                style = AcType.BodySmall.copy(color = AcTokens.Ink2)
-            )
-        } else {
-            // 1. Mac Studio Voice Engine
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Mac voice engine", style = AcType.BodySmall.copy(color = AcTokens.Ink))
-                Text(
-                    text = options.voiceBackends.firstOrNull { it.id == settings.rigVoiceBackend }?.label
-                        ?: settings.rigVoiceBackend,
-                    style = AcType.Caption.copy(color = AcTokens.Red),
-                    modifier = Modifier.testTag("voice_backend_active_label")
-                )
-            }
-            options.voiceBackends.chunked(2).forEach { pair ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    pair.forEach { opt ->
-                        val selected = settings.rigVoiceBackend.equals(opt.id, ignoreCase = true)
-                        TactileOptionTile(
-                            label = opt.label,
-                            selected = selected,
-                            available = opt.available,
-                            onClick = {
-                                if (!opt.available) {
-                                    onUnavailableClick("${opt.label} unavailable: ${opt.detail.ifBlank { "not configured on rig" }}")
-                                } else {
-                                    onSelectVoiceBackend(opt.id)
-                                }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("voice_backend_${opt.id}")
-                        )
-                    }
-                    if (pair.size == 1) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
-            }
-
-            // 2. Video Provider (HeyGen Avatar / Mac Studio MLX Avatars / MuseTalk)
-            val activeVideoBackend = settings.rigVideoBackend.ifBlank { options.defaultVideoBackend }
-            val activeVideoOption = options.videoBackends.firstOrNull {
-                it.id.equals(activeVideoBackend, ignoreCase = true)
-            }
-            if (options.videoBackends.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Video provider", style = AcType.BodySmall.copy(color = AcTokens.Ink))
-                    Text(
-                        text = activeVideoOption?.label ?: activeVideoBackend,
-                        style = AcType.Caption.copy(color = AcTokens.Red),
-                        modifier = Modifier.testTag("video_backend_active_label")
-                    )
-                }
-                options.videoBackends.chunked(2).forEach { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        pair.forEach { vOpt ->
-                            val selected = activeVideoBackend.equals(vOpt.id, ignoreCase = true)
-                            TactileOptionTile(
-                                label = vOpt.label,
-                                selected = selected,
-                                available = vOpt.available,
-                                onClick = {
-                                    if (!vOpt.available) {
-                                        onUnavailableClick("${vOpt.label} unavailable: ${vOpt.detail.ifBlank { "not configured on rig" }}")
-                                    } else {
-                                        onSelectVideoBackend(vOpt.id)
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("video_backend_${vOpt.id}")
-                            )
-                        }
-                        if (pair.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
-                if (!activeVideoBackend.equals("heygen", ignoreCase = true)) {
-                    val detail = activeVideoOption?.detail.orEmpty()
-                    if (detail.isNotBlank()) {
-                        Text(
-                            text = detail,
-                            style = AcType.Caption.copy(color = AcTokens.Ink2),
-                            modifier = Modifier.testTag("video_backend_active_detail")
-                        )
-                    }
-                    if (activeVideoBackend.equals("longcat_avatar_mlx", ignoreCase = true)) {
-                        Text("Scene prompt (optional)", style = AcType.BodySmall.copy(color = AcTokens.Ink))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            AcField(
-                                value = motionDraft,
-                                onValueChange = { motionDraft = it },
-                                singleLine = true,
-                                placeholder = "e.g. presenter in warm studio lighting",
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("longcat_scene_prompt_input")
-                            )
-                            AcKey(
-                                label = "Save",
-                                onClick = { onSaveMotionPrompt(motionDraft) },
-                                size = AcKeySize.Small,
-                                modifier = Modifier
-                                    .testTag("longcat_scene_prompt_save")
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 3. HeyGen Avatar Look, Engine, Quality, Motion Prompt
-            if (activeVideoBackend.equals("heygen", ignoreCase = true)) {
-                val activeLookId = settings.heygenLookId.ifBlank { options.defaultHeygenLookId }
-                val activeLook = options.heygenLooks.firstOrNull { it.id == activeLookId }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("HeyGen look", style = AcType.BodySmall.copy(color = AcTokens.Ink))
-                    Text(
-                        text = activeLook?.name ?: if (activeLookId.isBlank()) "Default" else activeLookId.take(8),
-                        style = AcType.Caption.copy(color = AcTokens.Red),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .widthIn(max = 190.dp)
-                            .testTag("heygen_look_active_label")
-                    )
-                }
-                if (options.heygenLooks.isEmpty()) {
-                    Text(
-                        text = "No HeyGen looks returned from your account.",
-                        style = AcType.BodySmall.copy(color = AcTokens.Ink2)
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        options.heygenLooks.forEach { look ->
-                            val selected = look.id == activeLookId
-                            val typeLabel = if (look.avatarType == "digital_twin") "digital twin" else "photo look"
-                            AcKey(
-                                onClick = { onSelectHeygenLook(look.id) },
-                                selected = selected,
-                                role = Role.RadioButton,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                contentPadding = 6.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("heygen_look_${look.id}")
-                            ) { fg ->
-                                if (look.previewImageUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = look.previewImageUrl,
-                                        contentDescription = look.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(look.name, style = AcType.Label.copy(color = fg), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        text = "$typeLabel · ${look.preferredOrientation}".uppercase(),
-                                        style = AcType.Caption.copy(color = fg),
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 4. HeyGen Engine
-                val activeEngine = settings.heygenEngine.ifBlank { options.defaultHeygenEngine }
-                val supportedForLook = activeLook?.supportedEngines.orEmpty()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("HeyGen engine", style = AcType.BodySmall.copy(color = AcTokens.Ink))
-                    Text(
-                        text = options.heygenEngines.firstOrNull { it.id == activeEngine }?.label ?: activeEngine,
-                        style = AcType.Caption.copy(color = AcTokens.Red),
-                        modifier = Modifier.testTag("heygen_engine_active_label")
-                    )
-                }
-                options.heygenEngines.chunked(2).forEach { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        pair.forEach { eng ->
-                            val selected = activeEngine.equals(eng.id, ignoreCase = true)
-                            val eligible = supportedForLook.isEmpty() || supportedForLook.contains(eng.id)
-                            TactileOptionTile(
-                                label = eng.label,
-                                selected = selected,
-                                available = eligible,
-                                onClick = {
-                                    if (!eligible) {
-                                        onUnavailableClick("${eng.label} is not supported by the selected look")
-                                    } else {
-                                        onSelectHeygenEngine(eng.id)
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("heygen_engine_${eng.id}")
-                            )
-                        }
-                        if (pair.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
-
-                // 5. HeyGen Resolution
-                val engineResolutions = options.heygenEngines
-                    .firstOrNull { it.id.equals(activeEngine, ignoreCase = true) }
-                    ?.resolutions
-                    ?.takeIf { it.isNotEmpty() }
-                    ?: listOf("1080p")
-                val activeRes = settings.heygenResolution.ifBlank { options.defaultHeygenResolution }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Video quality", style = AcType.BodySmall.copy(color = AcTokens.Ink))
-                    Text(
-                        text = activeRes.uppercase(),
-                        style = AcType.Caption.copy(color = AcTokens.Red),
-                        modifier = Modifier.testTag("heygen_resolution_active_label")
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    engineResolutions.forEach { res ->
-                        val selected = activeRes.equals(res, ignoreCase = true)
-                        TactileOptionTile(
-                            label = res.uppercase(),
-                            selected = selected,
-                            available = true,
-                            onClick = { onSelectHeygenResolution(res) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("heygen_res_$res")
-                        )
-                    }
-                }
-
-                // 6. Optional HeyGen Motion Prompt
-                Text("Motion prompt (optional)", style = AcType.BodySmall.copy(color = AcTokens.Ink))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AcField(
-                        value = motionDraft,
-                        onValueChange = { motionDraft = it },
-                        singleLine = true,
-                        placeholder = "e.g. calm news anchor gestures",
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("heygen_motion_prompt_input")
-                    )
-                    AcKey(
-                        label = "Save",
-                        onClick = { onSaveMotionPrompt(motionDraft) },
-                        size = AcKeySize.Small,
-                        modifier = Modifier
-                            .testTag("heygen_motion_prompt_save")
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TactileOptionTile(
-    label: String,
-    selected: Boolean,
-    available: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    // Unavailable options stay tappable: the tap explains why the backend can't be used.
-    AcKey(
-        onClick = onClick,
-        selected = selected,
-        role = Role.RadioButton,
-        size = AcKeySize.Small,
-        modifier = modifier
-    ) { fg ->
-        Text(
-            text = label,
-            style = AcType.Label.copy(color = if (!available && !selected) AcTokens.Ink2.copy(alpha = 0.6f) else fg),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-/** Settings group heading. */
-@Composable
-private fun SettingsGroupCaption(text: String) {
-    SectionCaption(text, modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 6.dp))
 }

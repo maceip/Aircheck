@@ -90,11 +90,13 @@ import com.example.data.ExportState
 import com.example.data.GfxLane
 import com.example.ui.StudioUiState
 import com.example.ui.StudioViewModel
+import androidx.compose.foundation.layout.width
 import com.example.ui.design.AcDisplay
 import com.example.ui.design.AcKey
 import com.example.ui.design.AcKeySize
-import com.example.ui.design.AcMediaKey
-import com.example.ui.design.AcMediaWell
+import com.example.ui.design.AcKnurlGrip
+import com.example.ui.design.AcOpTile
+import com.example.ui.design.AcOpTileGrid
 import com.example.ui.design.AcTokens
 import com.example.ui.design.AcType
 import com.example.ui.design.AcVideoOverlayKey
@@ -128,8 +130,9 @@ fun CutScreen(
     val player = remember { vm.playerController.acquirePlayer() }
     val isPlaying by vm.playerController.isPlaying.collectAsStateWithLifecycle()
     val durationMs by vm.playerController.durationMs.collectAsStateWithLifecycle()
+    val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
     var positionMs by remember { mutableLongStateOf(0L) }
-    var playerHeightDp by rememberSaveable { mutableFloatStateOf(330f) }
+    var playerHeightDp by rememberSaveable { mutableFloatStateOf((screenHeightDp * 0.45f).coerceIn(240f, 405f)) }
     // null = closed, -1 = every join, n = the join entering clause n.
     var transitionJoin by rememberSaveable { mutableStateOf<Int?>(null) }
     var brollSheetSegment by rememberSaveable { mutableStateOf<String?>(null) }
@@ -293,7 +296,7 @@ fun CutScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 VideoMonitorPanel(
                     player = player,
@@ -312,7 +315,7 @@ fun CutScreen(
                         ""
                     },
                     heightDp = playerHeightDp,
-                    onResize = { deltaDp -> playerHeightDp = (playerHeightDp + deltaDp).coerceIn(220f, 470f) },
+                    onResize = { deltaDp -> playerHeightDp = (playerHeightDp + deltaDp).coerceIn(220f, 540f) },
                     onTogglePlay = {
                         vm.playerController.togglePlayPause()
                         positionMs = vm.playerController.currentPositionMs()
@@ -339,75 +342,75 @@ fun CutScreen(
                         onOpenJoin = { transitionJoin = it }
                     )
                 }
+            }
 
-                AcMediaWell(
+            // White OP-1 Field 5-tile transport deck seated directly above the dock (zero wasted gap!).
+            AcOpTileGrid(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, top = 4.dp, end = 14.dp)
+            ) {
+                AcOpTile(
+                    icon = if (isPlaying) Icons.Sharp.Pause else Icons.Sharp.PlayArrow,
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    caption = if (isPlaying) "PAUSE" else "PLAY",
+                    selected = isPlaying,
+                    enabled = source.uri != null,
+                    onClick = {
+                        vm.playerController.togglePlayPause()
+                        positionMs = vm.playerController.currentPositionMs()
+                    },
+                    height = 52.dp,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    AcMediaKey(
-                        icon = if (isPlaying) Icons.Sharp.Pause else Icons.Sharp.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        active = isPlaying,
-                        enabled = source.uri != null,
-                        onClick = {
-                            vm.playerController.togglePlayPause()
-                            positionMs = vm.playerController.currentPositionMs()
-                        },
-                        size = 56.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("cs_cut_well_play")
-                    )
-                    AcMediaKey(
-                        icon = Icons.Sharp.ContentCut,
-                        contentDescription = "Split at the playhead",
-                        caption = "SPLIT",
-                        enabled = timelineTotalMs > 0L,
-                        onClick = { vm.splitCutAtPlayhead(playheadMs) },
-                        size = 56.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("cs_cut_split")
-                    )
-                    AcMediaKey(
-                        icon = Icons.Sharp.Movie,
-                        contentDescription = "Add B-roll at the playhead",
-                        caption = "B-ROLL",
-                        enabled = timelineTotalMs > 0L,
-                        onClick = { vm.addBrollSegmentAtPlayhead(playheadMs) },
-                        size = 56.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("cs_cut_add_broll")
-                    )
-                    val isVertical = opts.aspect == CoreRenderOptions.ASPECT_VERTICAL
-                    // Two-state choice, not on/off: no LED; the caption names the current aspect.
-                    AcMediaKey(
-                        icon = if (isVertical) Icons.Sharp.CropPortrait else Icons.Sharp.CropLandscape,
-                        contentDescription = if (isVertical) "Aspect 9:16, switch to 16:9" else "Aspect 16:9, switch to 9:16",
-                        caption = if (isVertical) "9:16" else "16:9",
-                        onClick = {
-                            vm.setCoreAspect(if (isVertical) CoreRenderOptions.ASPECT_HORIZONTAL else CoreRenderOptions.ASPECT_VERTICAL)
-                        },
-                        size = 56.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("cs_cut_aspect")
-                    )
-                    AcMediaKey(
-                        icon = Icons.Sharp.ClosedCaption,
-                        contentDescription = "Captions",
-                        caption = "CAPS",
-                        toggle = opts.captions,
-                        onClick = { vm.setCoreCaptions(!opts.captions) },
-                        size = 56.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("cs_cut_captions")
-                    )
-                }
+                        .weight(1f)
+                        .testTag("cs_cut_well_play")
+                )
+                AcOpTile(
+                    icon = Icons.Sharp.ContentCut,
+                    contentDescription = "Split at the playhead",
+                    caption = "SPLIT",
+                    enabled = timelineTotalMs > 0L,
+                    onClick = { vm.splitCutAtPlayhead(playheadMs) },
+                    height = 52.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("cs_cut_split")
+                )
+                AcOpTile(
+                    icon = Icons.Sharp.Movie,
+                    contentDescription = "Add B-roll at the playhead",
+                    caption = "B-ROLL",
+                    enabled = timelineTotalMs > 0L,
+                    onClick = { vm.addBrollSegmentAtPlayhead(playheadMs) },
+                    height = 52.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("cs_cut_add_broll")
+                )
+                val isVertical = opts.aspect == CoreRenderOptions.ASPECT_VERTICAL
+                AcOpTile(
+                    icon = if (isVertical) Icons.Sharp.CropPortrait else Icons.Sharp.CropLandscape,
+                    contentDescription = if (isVertical) "Aspect 9:16, switch to 16:9" else "Aspect 16:9, switch to 9:16",
+                    caption = if (isVertical) "9:16" else "16:9",
+                    onClick = {
+                        vm.setCoreAspect(if (isVertical) CoreRenderOptions.ASPECT_HORIZONTAL else CoreRenderOptions.ASPECT_VERTICAL)
+                    },
+                    height = 52.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("cs_cut_aspect")
+                )
+                AcOpTile(
+                    icon = Icons.Sharp.ClosedCaption,
+                    contentDescription = "Captions",
+                    caption = "CAPS",
+                    toggle = opts.captions,
+                    onClick = { vm.setCoreCaptions(!opts.captions) },
+                    height = 52.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("cs_cut_captions")
+                )
             }
 
             val isCutBusy = state.isCoreStageBusy || state.exportState == ExportState.EXPORTING
@@ -415,7 +418,6 @@ fun CutScreen(
                 state.exportState == ExportState.EXPORTING -> "exporting…"
                 else -> state.coreStageStatusLabel ?: "rendering…"
             }
-            // Only a measured fraction is shown; unknown progress (<= 0) renders the label with no percent.
             val busyFraction = if (state.isCoreStageBusy) state.coreStageProgress.takeIf { it > 0f } else null
 
             val dockSpec = resolveCutPrimarySpec(
@@ -432,20 +434,27 @@ fun CutScreen(
             val activeOverlayCount = gfxSpans.size
             StudioDock(
                 leading = {
-                    AcKey(
-                        icon = Icons.Sharp.Layers,
-                        contentDescription = if (activeOverlayCount > 0) "Overlays, $activeOverlayCount on screen" else "Overlays",
-                        onClick = onOpenNewsroom,
-                        modifier = Modifier.testTag("cs_cut_look")
-                    )
-                    AcKey(
-                        onClick = { transitionJoin = -1 },
-                        circle = true,
-                        enabled = session.clauses.size > 1,
-                        modifier = Modifier.testTag("cs_cut_transitions")
-                    ) { _ ->
-                        // Blue glyph kept from the original transitions button (Ryan, 2026-11-28).
-                        Icon(Icons.Sharp.SwapHoriz, contentDescription = "Transitions for every join", tint = AcTokens.OpBlue, modifier = Modifier.size(22.dp))
+                    AcOpTileGrid(modifier = Modifier.width(100.dp)) {
+                        AcOpTile(
+                            icon = Icons.Sharp.Layers,
+                            contentDescription = if (activeOverlayCount > 0) "Overlays, $activeOverlayCount on screen" else "Overlays",
+                            onClick = onOpenNewsroom,
+                            height = 50.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("cs_cut_look")
+                        )
+                        AcOpTile(
+                            icon = Icons.Sharp.SwapHoriz,
+                            contentDescription = "Transitions for every join",
+                            iconTint = AcTokens.OpBlue,
+                            enabled = session.clauses.size > 1,
+                            onClick = { transitionJoin = -1 },
+                            height = 50.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("cs_cut_transitions")
+                        )
                     }
                 },
                 primaryLabel = dockSpec.label,
@@ -564,22 +573,30 @@ private fun CutPipelineStatusLine(
         Step("cut", cutCurrent, hasFinalVideo && !cutCurrent, leds.cut == LedState.WORKING),
         Step("export", exported, false, false)
     )
-    Row(
+    AcDisplay(
+        radius = 7.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
-            .testTag("cs_cut_pipeline_strip"),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(start = 14.dp, end = 14.dp, bottom = 5.dp)
+            .border(1.dp, AcTokens.MediaKey, RoundedCornerShape(7.dp))
+            .testTag("cs_cut_pipeline_strip")
     ) {
-        steps.forEach { step ->
-            val (text, color) = when {
-                step.working -> "${step.label}…" to AcTokens.Red
-                step.stale -> "${step.label} · redo" to AcTokens.Red
-                step.done -> "✓ ${step.label}" to AcTokens.Ink
-                else -> "· ${step.label}" to AcTokens.Ink2
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            steps.forEach { step ->
+                val (text, color) = when {
+                    step.working -> "● ${step.label}…" to AcTokens.OpOrange
+                    step.stale -> "● ${step.label} · redo" to AcTokens.OpRed
+                    step.done -> "✓ ${step.label}" to AcTokens.OpGreen
+                    else -> "· ${step.label}" to AcTokens.OpGrey
+                }
+                Text(text.uppercase(), style = AcType.Caption.copy(color = color, fontSize = 9.5.sp), maxLines = 1, softWrap = false)
             }
-            Text(text.uppercase(), style = AcType.Caption.copy(color = color), maxLines = 1, softWrap = false)
         }
     }
 }
@@ -796,11 +813,13 @@ private fun VideoMonitorPanel(
             )
         }
 
-        // Drag grip: resizes the player between 220 and 470 dp.
+        // SIGMA BF diamond-knurled drag grip: resizes the player between 220 and 540 dp.
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .size(width = 72.dp, height = 24.dp)
+                .fillMaxWidth()
+                .height(22.dp)
+                .padding(horizontal = 8.dp)
                 .semantics { contentDescription = "Resize player" }
                 .testTag("cs_cut_player_grip")
                 .pointerInput(Unit) {
@@ -811,12 +830,7 @@ private fun VideoMonitorPanel(
                 },
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                Modifier
-                    .size(width = 34.dp, height = 3.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(AcTokens.OpGrey)
-            )
+            AcKnurlGrip(Modifier.fillMaxWidth())
         }
     }
 }

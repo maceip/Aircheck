@@ -2426,6 +2426,7 @@ class StudioViewModel internal constructor(
                 .ifBlank { "Untitled clip" }
             val thumbPath = casStore.fileForSha(clip.thumbHash, "jpg")?.absolutePath
                 ?: casStore.fileForSha(clip.photoSha, "jpg")?.absolutePath
+                ?: extractAndCacheVideoFrame1(clip)
             val topReply = resolveTopReplyQuestionFromGraph(cleanTitle, resolvedTranscript)
             val summary = LastVideoSummary(
                 clipId = clip.id,
@@ -2607,12 +2608,126 @@ class StudioViewModel internal constructor(
         }
     }
 
+    private fun extractAndCacheVideoFrame1(clip: ClipRecord): String? {
+        val app = getApplication<Application>()
+        val cachedThumb = File(app.cacheDir, "frame1_${clip.id}.jpg")
+        if (cachedThumb.isFile && cachedThumb.length() > 0L) return cachedThumb.absolutePath
+        val localVideo = casStore.fileForSha(clip.finalSha, "mp4")
+            ?: casStore.fileForSha(clip.lipsyncSha, "mp4")
+        val retriever = android.media.MediaMetadataRetriever()
+        return try {
+            when {
+                localVideo != null && localVideo.isFile -> retriever.setDataSource(localVideo.absolutePath)
+                !clip.remoteFinalUrl.isNullOrBlank() -> retriever.setDataSource(clip.remoteFinalUrl, HashMap())
+                else -> return null
+            }
+            val bmp = retriever.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.frameAtTime
+                ?: return null
+            val bytes = ByteArrayOutputStream().use { out ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                bmp.recycle()
+                out.toByteArray()
+            }
+            if (bytes.isEmpty()) return null
+            cachedThumb.writeBytes(bytes)
+            cachedThumb.absolutePath
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    fun selectSavedCustomAvatarPhoto(photoSha: String) {
+        val clean = photoSha.trim()
+        if (clean.isEmpty()) return
+        val curProj = _uiState.value.activeProject
+        val updatedProj = curProj.copy(stageConfig = curProj.stageConfig.copy(photoSha = clean))
+        _uiState.update { st ->
+            st.copy(
+                activeProject = updatedProj,
+                settings = st.settings.copy(
+                    heygenLookId = "",
+                    persona = st.settings.persona.copy(defaultPhotoSha = clean)
+                ),
+                toastMessage = "Talking head photo updated"
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            profileStore.setDefaultPhotoSha(clean)
+            profileStore.setHeygenLookId("")
+            persistProject(updatedProj)
+        }
+    }
+
+    fun toggleVideoProviderActive(backendId: String) {
+        val clean = backendId.trim().lowercase()
+        if (clean.isEmpty()) return
+        val st = _uiState.value
+        val options = st.studioRigOptions?.videoBackends.orEmpty()
+        val targetOpt = options.firstOrNull { it.id.equals(clean, ignoreCase = true) }
+        if (targetOpt != null && !targetOpt.available) {
+            showToast("${targetOpt.label} unavailable: ${targetOpt.detail.ifBlank { "offline on rig" }}")
+            return
+        }
+        val currentlyDisabled = clean in st.settings.disabledVideoBackends
+        val enable = currentlyDisabled
+        if (!enable) {
+            val remaining = options.filter {
+                it.available && !it.id.equals(clean, ignoreCase = true) && it.id.lowercase() !in st.settings.disabledVideoBackends
+            }
+            if (remaining.isEmpty()) {
+                showToast("Keep at least one video provider active")
+                return
+            }
+            if (st.settings.rigVideoBackend.equals(clean, ignoreCase = true)) {
+                setRigVideoBackend(remaining.first().id)
+            }
+        } else {
+            setRigVideoBackend(clean)
+        }
+        val nextSet = if (enable) st.settings.disabledVideoBackends - clean else st.settings.disabledVideoBackends + clean
+        _uiState.update { cur -> cur.copy(settings = cur.settings.copy(disabledVideoBackends = nextSet)) }
+        viewModelScope.launch { profileStore.toggleVideoBackendEnabled(clean, enable) }
+    }
+
+    fun toggleVoiceProviderActive(backendId: String) {
+        val clean = backendId.trim().lowercase()
+        if (clean.isEmpty()) return
+        val st = _uiState.value
+        val options = st.studioRigOptions?.voiceBackends.orEmpty()
+        val targetOpt = options.firstOrNull { it.id.equals(clean, ignoreCase = true) }
+        if (targetOpt != null && !targetOpt.available) {
+            showToast("${targetOpt.label} unavailable: ${targetOpt.detail.ifBlank { "offline on rig" }}")
+            return
+        }
+        val currentlyDisabled = clean in st.settings.disabledVoiceBackends
+        val enable = currentlyDisabled
+        if (!enable) {
+            val remaining = options.filter {
+                it.available && !it.id.equals(clean, ignoreCase = true) && it.id.lowercase() !in st.settings.disabledVoiceBackends
+            }
+            if (remaining.isEmpty()) {
+                showToast("Keep at least one TTS provider active")
+                return
+            }
+            if (st.settings.rigVoiceBackend.equals(clean, ignoreCase = true)) {
+                setRigVoiceBackend(remaining.first().id)
+            }
+        }
+        val nextSet = if (enable) st.settings.disabledVoiceBackends - clean else st.settings.disabledVoiceBackends + clean
+        _uiState.update { cur -> cur.copy(settings = cur.settings.copy(disabledVoiceBackends = nextSet)) }
+        viewModelScope.launch { profileStore.toggleVoiceBackendEnabled(clean, enable) }
+    }
+
     fun setHeygenLookId(lookId: String) {
         val clean = lookId.trim()
-        val lookName = _uiState.value.studioRigOptions?.heygenLooks?.firstOrNull { it.id == clean }?.name
-            ?: clean.take(10)
-        val curProj = _uiState.value.activeProject
-        val clearedProj = curProj.copy(stageConfig = curProj.stageConfig.copy(photoSha = null))
+        val lookOpt = _uiState.value.studioRigOptions?.heygenLooks?.firstOrNull { it.id == clean }
+        val lookName = lookOpt?.name ?: clean.take(10)
+        val clearedProj = _uiState.value.activeProject.let { p ->
+            p.copy(stageConfig = p.stageConfig.copy(photoSha = null))
+        }
         _uiState.update { st ->
             st.copy(
                 activeProject = clearedProj,
@@ -2620,14 +2735,47 @@ class StudioViewModel internal constructor(
                     heygenLookId = clean,
                     persona = st.settings.persona.copy(defaultPhotoSha = "")
                 ),
-                toastMessage = "HeyGen look: $lookName"
+                toastMessage = "Talking head: $lookName"
             )
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             profileStore.setHeygenLookId(clean)
-            // Clear stale custom-photo override so HeyGen renders the chosen avatar look instead of an old photo.
             profileStore.setDefaultPhotoSha("")
             persistProject(clearedProj)
+            // Cache the portrait JPEG into CAS so local MLX providers (LongCat / AvatarForcing / MuseTalk)
+            // and Newsroom/Backdrop previews use this exact portrait automatically!
+            val previewUrl = lookOpt?.previewImageUrl?.trim().orEmpty()
+            if (previewUrl.startsWith("http://") || previewUrl.startsWith("https://")) {
+                val cachedSha = runCatching {
+                    val conn = java.net.URL(previewUrl).openConnection() as java.net.HttpURLConnection
+                    conn.connectTimeout = 5_000
+                    conn.readTimeout = 8_000
+                    val rawBytes = conn.inputStream.use { it.readBytes() }
+                    val bmp = android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
+                    val jpgBytes = if (bmp != null) {
+                        ByteArrayOutputStream().use { out ->
+                            bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                            bmp.recycle()
+                            out.toByteArray()
+                        }
+                    } else {
+                        rawBytes
+                    }
+                    if (jpgBytes.isNotEmpty()) casStore.putBytes(jpgBytes, "jpg").sha256 else null
+                }.getOrNull()
+                if (!cachedSha.isNullOrBlank()) {
+                    profileStore.setDefaultPhotoSha(cachedSha)
+                    val curProj = _uiState.value.activeProject
+                    val updatedProj = curProj.copy(stageConfig = curProj.stageConfig.copy(photoSha = cachedSha))
+                    _uiState.update { st ->
+                        st.copy(
+                            activeProject = updatedProj,
+                            settings = st.settings.copy(persona = st.settings.persona.copy(defaultPhotoSha = cachedSha))
+                        )
+                    }
+                    persistProject(updatedProj)
+                }
+            }
         }
     }
 

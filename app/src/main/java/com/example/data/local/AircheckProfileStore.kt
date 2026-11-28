@@ -86,7 +86,10 @@ data class AircheckProfileProto(
     @ProtoNumber(39) val heygenResolution: String = "1080p",
     @ProtoNumber(40) val heygenMotionPrompt: String = "",
     @ProtoNumber(41) val rigVideoBackend: String = "heygen",
-    @ProtoNumber(42) val hardwareTheme: String = HardwareTheme.LIGHT.wireValue
+    @ProtoNumber(42) val hardwareTheme: String = HardwareTheme.LIGHT.wireValue,
+    @ProtoNumber(43) val savedAvatarPhotoShas: List<String> = emptyList(),
+    @ProtoNumber(44) val disabledVideoBackends: List<String> = emptyList(),
+    @ProtoNumber(45) val disabledVoiceBackends: List<String> = emptyList()
 )
 
 data class StudioSettings(
@@ -109,6 +112,9 @@ data class StudioSettings(
     val heygenEngine: String = "heygen-avatar-6",
     val heygenResolution: String = "1080p",
     val heygenMotionPrompt: String = "",
+    val savedAvatarPhotoShas: List<String> = emptyList(),
+    val disabledVideoBackends: Set<String> = emptySet(),
+    val disabledVoiceBackends: Set<String> = emptySet(),
     val llmRouting: LlmRoutingSettings = LlmRoutingSettings()
 )
 
@@ -250,7 +256,40 @@ class AircheckProfileStore(
 
     suspend fun setDefaultPhotoSha(photoSha: String) {
         val clean = photoSha.trim()
-        dataStore.updateData { it.copy(defaultPhotoSha = clean) }
+        dataStore.updateData { cur ->
+            val updatedList = if (clean.isNotEmpty() && clean !in cur.savedAvatarPhotoShas) {
+                (listOf(clean) + cur.savedAvatarPhotoShas).distinct().take(12)
+            } else {
+                cur.savedAvatarPhotoShas
+            }
+            cur.copy(defaultPhotoSha = clean, savedAvatarPhotoShas = updatedList)
+        }
+    }
+
+    suspend fun toggleVideoBackendEnabled(backendId: String, enabled: Boolean) {
+        val clean = backendId.trim().lowercase()
+        if (clean.isEmpty()) return
+        dataStore.updateData { cur ->
+            val next = if (enabled) {
+                cur.disabledVideoBackends.filterNot { it.equals(clean, ignoreCase = true) }
+            } else {
+                (cur.disabledVideoBackends + clean).map { it.lowercase() }.distinct()
+            }
+            cur.copy(disabledVideoBackends = next)
+        }
+    }
+
+    suspend fun toggleVoiceBackendEnabled(backendId: String, enabled: Boolean) {
+        val clean = backendId.trim().lowercase()
+        if (clean.isEmpty()) return
+        dataStore.updateData { cur ->
+            val next = if (enabled) {
+                cur.disabledVoiceBackends.filterNot { it.equals(clean, ignoreCase = true) }
+            } else {
+                (cur.disabledVoiceBackends + clean).map { it.lowercase() }.distinct()
+            }
+            cur.copy(disabledVoiceBackends = next)
+        }
     }
 
     suspend fun setLlmStageConfig(
@@ -346,6 +385,9 @@ class AircheckProfileStore(
         heygenEngine = heygenEngine.ifBlank { "heygen-avatar-6" },
         heygenResolution = heygenResolution.ifBlank { "1080p" },
         heygenMotionPrompt = heygenMotionPrompt.trim(),
+        savedAvatarPhotoShas = savedAvatarPhotoShas.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+        disabledVideoBackends = disabledVideoBackends.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet(),
+        disabledVoiceBackends = disabledVoiceBackends.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet(),
         llmRouting = LlmRoutingSettings(
             drafting = LlmStageConfig(
                 provider = LlmProviderChoice.fromRaw(draftingLlmProvider),

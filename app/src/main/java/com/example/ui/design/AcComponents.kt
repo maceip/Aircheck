@@ -1,6 +1,8 @@
 package com.example.ui.design
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -38,14 +41,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.ImageShader
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -58,6 +53,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -72,6 +68,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
@@ -82,22 +79,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 // =============================================================================
-// Aircheck design v2 components (docs/DESIGN_SYSTEM.md, approved by Ryan 2026-11-27).
-// Every screen, sheet and button uses ONLY these. New components need Ryan's approval.
+// Aircheck Hardware Design System v3 (OP-1 Field, EP-133 K.O. II, SIGMA BF, TP-7, TX-6).
+// Approved by Ryan 2026-11-28.
 // =============================================================================
 
-/** Key sizes from the rule book: regular 46dp (icon 54dp), small 38dp (icon 40dp). */
 enum class AcKeySize(val height: Dp, val iconKey: Dp, val glyph: Dp, val padding: Dp) {
-    Regular(height = 46.dp, iconKey = 54.dp, glyph = 20.dp, padding = 18.dp),
-    Small(height = 38.dp, iconKey = 40.dp, glyph = 18.dp, padding = 14.dp)
+    Regular(height = 46.dp, iconKey = 50.dp, glyph = 20.dp, padding = 16.dp),
+    Small(height = 38.dp, iconKey = 38.dp, glyph = 18.dp, padding = 12.dp)
 }
 
-/**
- * Collects press-down interactions into a haptic keyboard tick and returns the pressed state.
- * Every key in the design system goes through this.
- */
 @Composable
-private fun rememberAcPressed(interaction: MutableInteractionSource, enabled: Boolean): Boolean {
+internal fun rememberAcPressed(interaction: MutableInteractionSource, enabled: Boolean): Boolean {
     val haptic = LocalHapticFeedback.current
     val isEnabled by rememberUpdatedState(enabled)
     LaunchedEffect(interaction) {
@@ -111,7 +103,6 @@ private fun rememberAcPressed(interaction: MutableInteractionSource, enabled: Bo
     return pressed && enabled
 }
 
-/** Sinking press transform shared by all keys: 1–2dp down, scale 0.98. */
 private fun Modifier.acSink(pressed: Boolean, depth: Dp): Modifier = graphicsLayer {
     if (pressed) {
         translationY = depth.toPx()
@@ -120,47 +111,43 @@ private fun Modifier.acSink(pressed: Boolean, depth: Dp): Modifier = graphicsLay
     }
 }
 
-/** Soft neumorphic raise used by app keys and cards: light top-left, grey/black bottom-right. */
+/**
+ * Tactile hardware elevation:
+ * - Light Aluminum: crisp white specular top-left rim + tight bottom-right shadow.
+ * - Stealth Black: ZERO outer grey fog — strictly a 1dp top specular rim + tight dark contact shadow.
+ */
 private fun Modifier.acRaised(shape: Shape, red: Boolean = false, soft: Boolean = false): Modifier {
     val isDark = AcTokens.isDark
-    val lightAlpha = when {
-        isDark -> if (red) 0.25f else if (soft) 0.45f else 0.55f
-        red -> 0.8f
-        soft -> 0.85f
-        else -> 0.9f
-    }
     val dark = when {
-        red -> AcTokens.RedLo.copy(alpha = if (isDark) 0.6f else 0.45f)
-        isDark -> AcTokens.RaiseShadow.copy(alpha = if (soft) 0.65f else 0.8f)
-        else -> AcTokens.RaiseShadow.copy(alpha = if (soft) 0.28f else 0.35f)
+        red -> AcTokens.RedLo.copy(alpha = if (isDark) 0.72f else 0.45f)
+        isDark -> Color.Black.copy(alpha = if (soft) 0.68f else 0.78f)
+        else -> AcTokens.RaiseShadow.copy(alpha = if (soft) 0.22f else 0.28f)
     }
-    val hi = if (isDark) AcTokens.RaiseHighlight.copy(alpha = lightAlpha) else Color.White.copy(alpha = lightAlpha)
-    return this
-        .dropShadow(shape, Shadow(radius = if (soft) 8.dp else 9.dp, color = hi, offset = DpOffset((-3).dp, (-3).dp)))
-        .dropShadow(shape, Shadow(radius = 12.dp, color = dark, offset = DpOffset(if (soft) 4.dp else 5.dp, if (soft) 5.dp else 6.dp)))
+    return if (isDark) {
+        this
+            .dropShadow(shape, Shadow(radius = if (soft) 6.dp else 8.dp, color = dark, offset = DpOffset(0.dp, 4.dp)))
+            .innerShadow(shape, Shadow(radius = 0.dp, color = Color.White.copy(alpha = if (red) 0.28f else 0.12f), offset = DpOffset(0.dp, 1.dp)))
+    } else {
+        val hi = Color.White.copy(alpha = if (red) 0.78f else 0.9f)
+        this
+            .dropShadow(shape, Shadow(radius = if (soft) 5.dp else 6.dp, color = hi, offset = DpOffset((-2).dp, (-2).dp)))
+            .dropShadow(shape, Shadow(radius = if (soft) 7.dp else 9.dp, color = dark, offset = DpOffset(3.dp, 4.dp)))
+    }
 }
 
-/** Inset press shadow used by app keys while held. */
 private fun Modifier.acInset(shape: Shape, red: Boolean = false): Modifier {
     val isDark = AcTokens.isDark
-    val darkShadow = if (red) AcTokens.RedLo.copy(alpha = 0.75f) else AcTokens.RaiseShadow.copy(alpha = if (isDark) 0.7f else 0.35f)
-    val hiShadow = if (red) AcTokens.RedHi.copy(alpha = 0.4f) else AcTokens.RaiseHighlight.copy(alpha = if (isDark) 0.45f else 0.9f)
+    val darkShadow = if (red) AcTokens.RedLo.copy(alpha = 0.78f) else AcTokens.RaiseShadow.copy(alpha = if (isDark) 0.8f else 0.35f)
+    val hiShadow = if (red) AcTokens.RedHi.copy(alpha = 0.35f) else Color.White.copy(alpha = if (isDark) 0.10f else 0.85f)
     return this
-        .innerShadow(shape, Shadow(radius = 7.dp, color = darkShadow, offset = DpOffset(3.dp, 3.dp)))
-        .innerShadow(shape, Shadow(radius = 7.dp, color = hiShadow, offset = DpOffset((-3).dp, (-3).dp)))
+        .innerShadow(shape, Shadow(radius = 5.dp, color = darkShadow, offset = DpOffset(2.dp, 2.dp)))
+        .innerShadow(shape, Shadow(radius = 4.dp, color = hiShadow, offset = DpOffset((-1).dp, (-1).dp)))
 }
 
 // -----------------------------------------------------------------------------
-// 1. AcKey — app control
+// 1. AcKey + AcSigmaPocketKey — tactile controls & SIGMA recessed pocket buttons
 // -----------------------------------------------------------------------------
 
-/**
- * App control key: white `ui` surface, fully round, raised. `selected = true` turns it red with
- * white content. Presses sink with a haptic tick. No LEDs, no outlines.
- *
- * This is the slot form; [content] receives the content color to tint text and icons with.
- * [circle] makes a circular icon key of [AcKeySize.iconKey] diameter.
- */
 @Composable
 fun AcKey(
     onClick: () -> Unit,
@@ -176,19 +163,12 @@ fun AcKey(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed = rememberAcPressed(interaction, enabled)
-    val shape = CircleShape
-    val sizeMod = if (circle) {
-        Modifier.size(size.iconKey)
-    } else {
-        Modifier.heightIn(min = size.height).widthIn(min = size.height)
-    }
+    val shape = if (circle) CircleShape else RoundedCornerShape(10.dp)
     val fg = when {
         !enabled -> AcTokens.Ink2
         selected -> AcTokens.DisplayInk
         else -> AcTokens.Ink
     }
-    // Tag, click and semantics live on the outer 48dp touch target so a key's testTag is the
-    // clickable node even when the key sits inside another clickable container.
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
@@ -202,25 +182,52 @@ fun AcKey(
             .semantics { this.selected = selected },
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier
-                .then(sizeMod)
-                .acSink(pressed, 1.5.dp)
-                .then(if (pressed) Modifier else Modifier.acRaised(shape, red = selected))
-                .clip(shape)
-                .background(if (selected) AcTokens.Red else AcTokens.Ui)
-                .then(if (pressed) Modifier.acInset(shape, red = selected) else Modifier)
-                .padding(horizontal = if (circle) 0.dp else (contentPadding ?: size.padding))
-                .alpha(if (enabled) 1f else 0.5f),
-            horizontalArrangement = if (circle) Arrangement.Center else horizontalArrangement,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            content(fg)
+        if (circle) {
+            // SIGMA BF recessed circular pocket around round utility keys.
+            Box(
+                modifier = Modifier
+                    .size(size.iconKey)
+                    .clip(CircleShape)
+                    .background(AcTokens.PocketBg)
+                    .innerShadow(CircleShape, Shadow(radius = 3.dp, color = AcTokens.PocketShadow, offset = DpOffset(1.5.dp, 2.dp)))
+                    .padding(3.5.dp)
+                    .alpha(if (enabled) 1f else 0.5f),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    modifier = Modifier
+                        .size(size.iconKey - 7.dp)
+                        .acSink(pressed, 1.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) AcTokens.Red else AcTokens.Ui)
+                        .innerShadow(CircleShape, Shadow(radius = 0.dp, color = Color.White.copy(alpha = if (AcTokens.isDark) 0.14f else 0.85f), offset = DpOffset(0.dp, 1.dp))),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    content(fg)
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .heightIn(min = size.height)
+                    .widthIn(min = size.height)
+                    .acSink(pressed, 1.5.dp)
+                    .then(if (pressed) Modifier else Modifier.acRaised(shape, red = selected))
+                    .clip(shape)
+                    .background(if (selected) AcTokens.Red else AcTokens.Ui)
+                    .then(if (pressed) Modifier.acInset(shape, red = selected) else Modifier)
+                    .padding(horizontal = contentPadding ?: size.padding)
+                    .alpha(if (enabled) 1f else 0.5f),
+                horizontalArrangement = horizontalArrangement,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                content(fg)
+            }
         }
     }
 }
 
-/** Text (and optional icon) pill key. */
 @Composable
 fun AcKey(
     label: String,
@@ -261,10 +268,6 @@ fun AcKey(
     }
 }
 
-/**
- * Circular icon key. [badgeColor] draws a small status dot at the top-right of the key (e.g. the
- * rig connection on the Cut settings key: ink = online, red = offline); null = no dot.
- */
 @Composable
 fun AcKey(
     icon: ImageVector,
@@ -285,18 +288,17 @@ fun AcKey(
             size = size,
             circle = true
         ) { fg ->
-            Icon(icon, contentDescription = contentDescription, tint = fg, modifier = Modifier.size(size.glyph + 2.dp))
+            Icon(icon, contentDescription = contentDescription, tint = fg, modifier = Modifier.size(size.glyph))
         }
         if (badgeColor != null) {
-            val ring = if (selected) AcTokens.Red else AcTokens.Ui
             Box(
                 Modifier
                     .align(Alignment.Center)
-                    .padding(start = size.iconKey * 0.62f, bottom = size.iconKey * 0.62f)
-                    .size(10.dp)
+                    .padding(start = size.iconKey * 0.56f, bottom = size.iconKey * 0.56f)
+                    .size(9.dp)
                     .clip(CircleShape)
-                    .background(ring)
-                    .padding(2.dp)
+                    .background(AcTokens.Chassis)
+                    .padding(1.5.dp)
                     .clip(CircleShape)
                     .background(badgeColor)
             )
@@ -305,14 +307,471 @@ fun AcKey(
 }
 
 // -----------------------------------------------------------------------------
-// 1b. AcVideoOverlayKey — controls overlaid on video are FLAT
+// 1b. OP-1 Field Square Module Tile Grid (01 · AcOpTileGrid / AcOpTile / AcOpHoldTile)
 // -----------------------------------------------------------------------------
 
 /**
- * A control drawn over video (e.g. play on the Cut player). Flat: translucent dark disc, white
- * glyph, no elevation, raise or skirt. The one exception to raised keys (approved by Ryan
- * 2026-11-28). Use only on top of video; everywhere else use [AcKey] / [AcMediaKey].
+ * OP-1 Field flush square/rectangular tile container: 1.5dp dark machined channels with
+ * symmetric outer corner clipping so inner tiles never poke past rounded corners.
  */
+@Composable
+fun AcOpTileGrid(
+    modifier: Modifier = Modifier,
+    radius: Dp = 11.dp,
+    content: @Composable RowScope.() -> Unit
+) {
+    val outer = RoundedCornerShape(radius)
+    val inner = RoundedCornerShape((radius - 1.5.dp).coerceAtLeast(4.dp))
+    Box(
+        modifier = modifier
+            .dropShadow(outer, Shadow(radius = 0.dp, color = AcTokens.ChassisHi, offset = DpOffset(0.dp, 1.dp)))
+            .clip(outer)
+            .background(AcTokens.Seam)
+            .padding(1.5.dp)
+            .clip(inner)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+                .background(AcTokens.Seam),
+            horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content
+        )
+    }
+}
+
+/**
+ * One OP-1 Field flush plate seating a raised circular cap (with optional micro-caption below).
+ */
+@Composable
+fun AcOpTile(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    contentDescription: String? = null,
+    iconTint: Color? = null,
+    caption: String? = null,
+    label: String? = null,
+    selected: Boolean = false,
+    toggle: Boolean? = null,
+    enabled: Boolean = true,
+    height: Dp = 56.dp
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed = rememberAcPressed(interaction, enabled)
+    val lit = selected || toggle == true
+    val capBg = when {
+        lit -> AcTokens.Red
+        else -> AcTokens.TileCap
+    }
+    val fg = when {
+        !enabled -> AcTokens.Ink2
+        lit -> AcTokens.DisplayInk
+        iconTint != null -> iconTint
+        else -> AcTokens.Ink
+    }
+    Box(
+        modifier = modifier
+            .heightIn(min = height)
+            .background(AcTokens.Ui)
+            .innerShadow(RoundedCornerShape(0.dp), Shadow(radius = 0.dp, color = Color.White.copy(alpha = if (AcTokens.isDark) 0.08f else 0.8f), offset = DpOffset(0.dp, 1.dp)))
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .semantics { this.selected = lit }
+            .alpha(if (enabled) 1f else 0.45f),
+        contentAlignment = Alignment.Center
+    ) {
+        if (label != null && icon == null) {
+            Text(
+                text = label.uppercase(),
+                style = AcType.Caption.copy(
+                    color = if (lit) AcTokens.Red else AcTokens.Ink,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 10.5.sp
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                modifier = Modifier.padding(vertical = 4.dp, horizontal = 2.dp)
+            ) {
+                val capSize = if (caption != null) 32.dp else 38.dp
+                Box(
+                    modifier = Modifier
+                        .size(capSize)
+                        .acSink(pressed, 1.5.dp)
+                        .dropShadow(CircleShape, Shadow(radius = 3.dp, color = Color.Black.copy(alpha = if (AcTokens.isDark) 0.55f else 0.18f), offset = DpOffset(0.dp, 2.dp)))
+                        .clip(CircleShape)
+                        .background(capBg)
+                        .border(0.75.dp, Color.Black.copy(alpha = if (AcTokens.isDark) 0.45f else 0.08f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (icon != null) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = contentDescription,
+                            tint = fg,
+                            modifier = Modifier.size(if (caption != null) 17.dp else 20.dp)
+                        )
+                    }
+                }
+                if (caption != null) {
+                    Text(
+                        text = caption.uppercase(),
+                        style = AcType.Caption.copy(
+                            fontSize = 8.sp,
+                            letterSpacing = 0.04.sp,
+                            color = if (lit) AcTokens.Red else AcTokens.Ink2
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Press-and-hold OP-1 Field record tile with raised oblong cap + punch-orange record dot.
+ */
+@Composable
+fun AcOpHoldTile(
+    onPress: () -> Unit,
+    onRelease: () -> Unit,
+    held: Boolean,
+    caption: String,
+    semanticsLabel: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    height: Dp = 62.dp
+) {
+    val press by rememberUpdatedState(onPress)
+    val release by rememberUpdatedState(onRelease)
+    val haptic = LocalHapticFeedback.current
+    Box(
+        modifier = modifier
+            .heightIn(min = height)
+            .background(AcTokens.Ui)
+            .innerShadow(RoundedCornerShape(0.dp), Shadow(radius = 0.dp, color = Color.White.copy(alpha = if (AcTokens.isDark) 0.08f else 0.8f), offset = DpOffset(0.dp, 1.dp)))
+            .semantics(mergeDescendants = true) {
+                this.role = Role.Button
+                onClick(label = semanticsLabel) {
+                    if (held) release() else press()
+                    true
+                }
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectAcHoldGesture(
+                    onPress = {
+                        haptic.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                        press()
+                    },
+                    onRelease = { release() }
+                )
+            }
+            .alpha(if (enabled) 1f else 0.45f),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(horizontal = 8.dp, vertical = 8.dp)
+                .height(40.dp)
+                .acSink(held && enabled, 2.dp)
+                .dropShadow(CircleShape, Shadow(radius = 4.dp, color = Color.Black.copy(alpha = if (AcTokens.isDark) 0.6f else 0.20f), offset = DpOffset(0.dp, 2.dp)))
+                .clip(CircleShape)
+                .background(if (held) AcTokens.KoOrange else AcTokens.TileCap)
+                .border(0.75.dp, Color.Black.copy(alpha = if (AcTokens.isDark) 0.45f else 0.09f), CircleShape)
+                .padding(horizontal = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Box(
+                Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(if (held) AcTokens.DisplayInk else AcTokens.KoOrange)
+            )
+            Text(
+                text = caption.uppercase(),
+                style = AcType.Caption.copy(
+                    color = if (held) AcTokens.DisplayInk else AcTokens.Ink,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.5.sp
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 1c. EP-133 K.O. II Mechanical Pad + Chassis Pin-Hole LED (02 · AcKoPad)
+// -----------------------------------------------------------------------------
+
+enum class AcKoPadTone { CHALK, ASH, CHARCOAL }
+
+/**
+ * EP-133 K.O. II square mechanical keycap with 3dp hard skirt, corner index + bottom label,
+ * and an external chassis pin-hole LED seated above the cap.
+ */
+@Composable
+fun AcKoPad(
+    indexTag: String,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    ledLabel: String = indexTag,
+    tone: AcKoPadTone = AcKoPadTone.ASH,
+    enabled: Boolean = true,
+    keyHeight: Dp = 46.dp
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed = rememberAcPressed(interaction, enabled)
+    val skirt = 3.dp
+    val shape = RoundedCornerShape(6.dp)
+    val (bg, skirtColor, fg) = when {
+        selected -> Triple(AcTokens.KoOrange, AcTokens.KoOrangeSkirt, Color.White)
+        tone == AcKoPadTone.CHARCOAL -> Triple(AcTokens.KoCharcoal, AcTokens.KoCharcoalSkirt, AcTokens.DisplayInk)
+        tone == AcKoPadTone.CHALK -> Triple(AcTokens.Ui, AcTokens.ChassisLo, AcTokens.Ink)
+        else -> Triple(AcTokens.KoAsh, AcTokens.KoAshSkirt, AcTokens.KoAshInk)
+    }
+    Column(
+        modifier = modifier
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick
+            )
+            .semantics { this.selected = selected }
+            .alpha(if (enabled) 1f else 0.5f),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            AcLed(on = selected, size = 6.dp)
+            Text(
+                text = ledLabel.uppercase(),
+                style = AcType.Caption.copy(fontSize = 8.5.sp, color = AcTokens.Ink2),
+                maxLines = 1
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(keyHeight + skirt)
+                .padding(bottom = skirt)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(keyHeight)
+                    .acSink(pressed, 2.dp)
+                    .then(
+                        if (pressed) Modifier else Modifier
+                            .dropShadow(shape, Shadow(radius = 5.dp, color = Color.Black.copy(alpha = if (AcTokens.isDark) 0.65f else 0.20f), offset = DpOffset(0.dp, 3.dp)))
+                            .drawBehind {
+                                val r = 6.dp.toPx()
+                                drawRoundRect(
+                                    color = skirtColor,
+                                    topLeft = Offset(0f, skirt.toPx()),
+                                    size = Size(size.width, size.height),
+                                    cornerRadius = CornerRadius(r, r)
+                                )
+                            }
+                    )
+                    .clip(shape)
+                    .background(bg)
+                    .innerShadow(shape, Shadow(radius = 0.dp, color = Color.White.copy(alpha = if (selected) 0.32f else 0.20f), offset = DpOffset(0.dp, 1.dp)))
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.Start
+            ) {
+                Text(
+                    text = indexTag.uppercase(),
+                    style = AcType.Caption.copy(color = fg.copy(alpha = 0.85f), fontWeight = FontWeight.Bold, fontSize = 9.5.sp),
+                    maxLines = 1
+                )
+                Text(
+                    text = label,
+                    style = AcType.Label.copy(color = fg, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 1d. TX-6 Oblong Bar-LED Multi-Toggle Switch (07 · AcTxTogglePill)
+// -----------------------------------------------------------------------------
+
+/**
+ * TX-6 oblong metallic switch with an inset horizontal indicator bar (dark off, glowing orange active).
+ */
+@Composable
+fun AcTxTogglePill(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed = rememberAcPressed(interaction, enabled)
+    val shape = CircleShape
+    val skirt = 2.5.dp
+    Box(
+        modifier = modifier
+            .height(36.dp + skirt)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Checkbox,
+                onClick = onClick
+            )
+            .semantics { this.selected = active }
+            .padding(bottom = skirt)
+            .alpha(if (enabled) 1f else 0.55f)
+    ) {
+        Row(
+            modifier = Modifier
+                .height(36.dp)
+                .acSink(pressed, 1.5.dp)
+                .then(
+                    if (pressed) Modifier else Modifier
+                        .dropShadow(shape, Shadow(radius = 4.dp, color = Color.Black.copy(alpha = if (AcTokens.isDark) 0.65f else 0.18f), offset = DpOffset(0.dp, 3.dp)))
+                        .drawBehind {
+                            val r = size.height / 2f
+                            drawRoundRect(
+                                color = AcTokens.TxPillSkirt,
+                                topLeft = Offset(0f, skirt.toPx()),
+                                size = Size(size.width, size.height),
+                                cornerRadius = CornerRadius(r, r)
+                            )
+                        }
+                )
+                .clip(shape)
+                .background(AcTokens.TxPill)
+                .innerShadow(shape, Shadow(radius = 0.dp, color = Color.White.copy(alpha = if (AcTokens.isDark) 0.12f else 0.82f), offset = DpOffset(0.dp, 1.dp)))
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val barShape = RoundedCornerShape(2.dp)
+            Box(
+                Modifier
+                    .size(width = 16.dp, height = 6.dp)
+                    .then(
+                        if (active) Modifier.dropShadow(barShape, Shadow(radius = 5.dp, color = AcTokens.KoOrange.copy(alpha = 0.8f)))
+                        else Modifier
+                    )
+                    .clip(barShape)
+                    .background(if (active) AcTokens.KoOrange else AcTokens.MediaKeyLo)
+            )
+            Text(
+                text = label,
+                style = AcType.Label.copy(color = AcTokens.Ink, fontSize = 11.5.sp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 1e. EP-133 K.O. II Engraved Callout Bracket + SIGMA Diamond-Knurl Grip
+// -----------------------------------------------------------------------------
+
+/** EP-133 K.O. II 1dp engraved technical callout bracket (`┌─ LABEL ──────┐`). */
+@Composable
+fun AcEngravedBracket(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = AcTokens.Ink2
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Canvas(Modifier.size(width = 12.dp, height = 8.dp)) {
+            val s = 1.dp.toPx()
+            val y = size.height * 0.35f
+            drawLine(color.copy(alpha = 0.7f), Offset(0f, y), Offset(size.width, y), s)
+            drawLine(color.copy(alpha = 0.7f), Offset(0f, y), Offset(0f, size.height), s)
+        }
+        Text(
+            text = text.uppercase(),
+            style = AcType.Caption.copy(color = color, fontWeight = FontWeight.SemiBold, fontSize = 9.5.sp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Canvas(Modifier.weight(1f).height(8.dp)) {
+            val s = 1.dp.toPx()
+            val y = size.height * 0.35f
+            drawLine(color.copy(alpha = 0.5f), Offset(0f, y), Offset(size.width, y), s)
+            drawLine(color.copy(alpha = 0.5f), Offset(size.width, y), Offset(size.width, size.height), s)
+        }
+    }
+}
+
+/** SIGMA BF cross-hatched diamond-knurl grip strip for high-friction drag resize bars. */
+@Composable
+fun AcKnurlGrip(modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(6.dp)
+    Box(
+        modifier = modifier
+            .height(13.dp)
+            .clip(shape)
+            .background(AcTokens.MediaKeyLo)
+            .border(0.75.dp, AcTokens.MediaKey, shape),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.matchParentSize()) {
+            val step = 6.dp.toPx()
+            val hi = Color.White.copy(alpha = 0.13f)
+            var x = -size.height
+            while (x < size.width + size.height) {
+                drawLine(hi, Offset(x, 0f), Offset(x + size.height, size.height), 0.8.dp.toPx())
+                drawLine(hi, Offset(x + size.height, 0f), Offset(x, size.height), 0.8.dp.toPx())
+                x += step
+            }
+            val barW = 28.dp.toPx()
+            drawLine(
+                color = AcTokens.DisplayInk.copy(alpha = 0.7f),
+                start = Offset((size.width - barW) / 2f, size.height / 2f),
+                end = Offset((size.width + barW) / 2f, size.height / 2f),
+                strokeWidth = 2.dp.toPx()
+            )
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 1f. AcVideoOverlayKey — controls overlaid on video are FLAT
+// -----------------------------------------------------------------------------
+
 @Composable
 fun AcVideoOverlayKey(
     icon: ImageVector,
@@ -350,12 +809,8 @@ fun AcVideoOverlayKey(
 // -----------------------------------------------------------------------------
 
 private val PrimaryLabelStyle: TextStyle
-    get() = AcType.Title.copy(fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
+    get() = AcType.Label.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
 
-/**
- * The one main action per screen: red gradient, raised on a red-lo skirt with a drop shadow,
- * white icon + Inter 600 label. Sinks onto its skirt when pressed, with a haptic tick.
- */
 @Composable
 fun AcPrimaryKey(
     label: String,
@@ -366,12 +821,12 @@ fun AcPrimaryKey(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed = rememberAcPressed(interaction, enabled)
-    val shape = RoundedCornerShape(percent = 50)
-    val skirt = 5.dp
+    val shape = RoundedCornerShape(12.dp)
+    val skirt = 4.dp
     val density = LocalDensity.current
     Box(
         modifier = modifier
-            .height(58.dp + skirt)
+            .height(50.dp + skirt)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -385,16 +840,16 @@ fun AcPrimaryKey(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(58.dp)
+                .height(50.dp)
                 .graphicsLayer {
-                    translationY = if (pressed) with(density) { 4.dp.toPx() } else 0f
-                    if (pressed) { scaleX = 0.98f; scaleY = 0.98f }
+                    translationY = if (pressed) with(density) { 3.dp.toPx() } else 0f
+                    if (pressed) { scaleX = 0.99f; scaleY = 0.99f }
                 }
                 .then(
                     if (pressed) Modifier else Modifier
-                        .dropShadow(shape, Shadow(radius = 22.dp, color = AcTokens.RedLo.copy(alpha = 0.35f), offset = DpOffset(0.dp, 14.dp)))
+                        .dropShadow(shape, Shadow(radius = 14.dp, color = AcTokens.RedLo.copy(alpha = 0.35f), offset = DpOffset(0.dp, 8.dp)))
                         .drawBehind {
-                            val r = size.height / 2f
+                            val r = 12.dp.toPx()
                             drawRoundRect(
                                 color = AcTokens.RedLo,
                                 topLeft = Offset(0f, skirt.toPx()),
@@ -404,15 +859,9 @@ fun AcPrimaryKey(
                         }
                 )
                 .clip(shape)
-                .background(Brush.verticalGradient(0f to AcTokens.RedHi, 0.6f to AcTokens.Red, 1f to AcTokens.Red))
-                .then(
-                    if (pressed) {
-                        Modifier.innerShadow(shape, Shadow(radius = 6.dp, color = AcTokens.RedLo.copy(alpha = 0.8f), offset = DpOffset(0.dp, 2.dp)))
-                    } else {
-                        Modifier.innerShadow(shape, Shadow(radius = 0.dp, color = Color.White.copy(alpha = 0.35f), offset = DpOffset(0.dp, 1.dp)))
-                    }
-                )
-                .padding(horizontal = 26.dp),
+                .background(Brush.verticalGradient(0f to AcTokens.RedHi, 0.65f to AcTokens.Red, 1f to AcTokens.Red))
+                .innerShadow(shape, Shadow(radius = 0.dp, color = Color.White.copy(alpha = 0.32f), offset = DpOffset(0.dp, 1.dp)))
+                .padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -430,24 +879,23 @@ fun AcPrimaryKey(
 }
 
 // -----------------------------------------------------------------------------
-// 3. AcMediaWell + AcMediaKey — controls that edit or play media
+// 3. AcMediaWell + AcMediaKey
 // -----------------------------------------------------------------------------
 
-/** Black well (radius 14, inner shadow) holding [AcMediaKey]s. */
 @Composable
 fun AcMediaWell(
     modifier: Modifier = Modifier,
-    padding: Dp = 8.dp,
-    horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(8.dp),
+    padding: Dp = 6.dp,
+    horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(6.dp),
     content: @Composable RowScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(12.dp)
     Row(
         modifier = modifier
             .dropShadow(shape, Shadow(radius = 0.dp, color = AcTokens.ChassisHi, offset = DpOffset(0.dp, 1.dp)))
             .clip(shape)
             .background(AcTokens.Well)
-            .innerShadow(shape, Shadow(radius = 6.dp, color = AcTokens.Well.copy(alpha = 0.9f), offset = DpOffset(0.dp, 2.dp)))
+            .innerShadow(shape, Shadow(radius = 5.dp, color = AcTokens.Well.copy(alpha = 0.9f), offset = DpOffset(0.dp, 2.dp)))
             .padding(padding),
         horizontalArrangement = horizontalArrangement,
         verticalAlignment = Alignment.CenterVertically,
@@ -466,7 +914,7 @@ private fun AcMediaKeyFace(
     concave: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
             .heightIn(min = size)
@@ -474,7 +922,7 @@ private fun AcMediaKeyFace(
             .acSink(pressed, 2.dp)
             .then(
                 if (pressed) Modifier else Modifier
-                    .dropShadow(shape, Shadow(radius = 10.dp, color = AcTokens.Well.copy(alpha = 0.6f), offset = DpOffset(0.dp, 6.dp)))
+                    .dropShadow(shape, Shadow(radius = 8.dp, color = AcTokens.Well.copy(alpha = 0.6f), offset = DpOffset(0.dp, 4.dp)))
                     .dropShadow(shape, Shadow(radius = 0.dp, color = AcTokens.MediaKeyLo, offset = DpOffset(0.dp, 3.dp)))
             )
             .clip(shape)
@@ -482,7 +930,6 @@ private fun AcMediaKeyFace(
             .then(
                 if (concave) {
                     Modifier.drawBehind {
-                        // Subtle OP-1 Field circular finger dish on primary hold-to-record keycap.
                         val dishR = (minOf(this.size.width, this.size.height) * 0.36f).coerceAtLeast(16.dp.toPx())
                         val center = Offset(this.size.width / 2f, this.size.height * 0.42f)
                         drawCircle(
@@ -501,15 +948,7 @@ private fun AcMediaKeyFace(
                     Modifier
                 }
             )
-            .then(
-                if (pressed) {
-                    Modifier.innerShadow(shape, Shadow(radius = 5.dp, color = AcTokens.Well.copy(alpha = 0.7f), offset = DpOffset(0.dp, 2.dp)))
-                } else {
-                    Modifier
-                        .innerShadow(shape, Shadow(radius = 0.dp, color = Color.White.copy(alpha = 0.14f), offset = DpOffset(0.dp, 1.dp)))
-                        .innerShadow(shape, Shadow(radius = 0.dp, color = AcTokens.Well.copy(alpha = 0.35f), offset = DpOffset(0.dp, (-2).dp)))
-                }
-            ),
+            .innerShadow(shape, Shadow(radius = 0.dp, color = Color.White.copy(alpha = 0.14f), offset = DpOffset(0.dp, 1.dp))),
         contentAlignment = Alignment.Center,
         content = content
     )
@@ -545,7 +984,7 @@ private fun BoxScope.AcMediaKeyContent(
         )
     }
     Column(
-        modifier = Modifier.padding(horizontal = if (label != null) 14.dp else 0.dp, vertical = 6.dp),
+        modifier = Modifier.padding(horizontal = if (label != null) 14.dp else 0.dp, vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
     ) {
@@ -554,7 +993,7 @@ private fun BoxScope.AcMediaKeyContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (icon != null) {
-                Icon(icon, contentDescription = contentDescription, tint = glyph, modifier = Modifier.size(24.dp))
+                Icon(icon, contentDescription = contentDescription, tint = glyph, modifier = Modifier.size(22.dp))
             }
             if (label != null) {
                 Text(label, style = AcType.Label.copy(color = glyph, fontSize = 12.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -566,11 +1005,6 @@ private fun BoxScope.AcMediaKeyContent(
     }
 }
 
-/**
- * Dark square media key (radius 12) for controls that edit or play media. White glyph;
- * `active = true` turns the glyph red. [toggle] non-null shows an on/off LED (only for on/off
- * controls). [caption] is a tiny mono caption under the glyph. [label] makes a wide key.
- */
 @Composable
 fun AcMediaKey(
     icon: ImageVector?,
@@ -582,7 +1016,7 @@ fun AcMediaKey(
     toggle: Boolean? = null,
     caption: String? = null,
     label: String? = null,
-    size: Dp = 62.dp
+    size: Dp = 56.dp
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed = rememberAcPressed(interaction, enabled)
@@ -603,10 +1037,6 @@ fun AcMediaKey(
     }
 }
 
-/**
- * Press-and-hold media key (e.g. hold to record). [onPress] fires on finger down and
- * [onRelease] on lift or cancel; the accessibility click toggles press then release.
- */
 @Composable
 fun AcMediaKey(
     icon: ImageVector?,
@@ -619,7 +1049,7 @@ fun AcMediaKey(
     enabled: Boolean = true,
     caption: String? = null,
     label: String? = null,
-    size: Dp = 62.dp,
+    size: Dp = 56.dp,
     concave: Boolean = false,
     semanticsLabel: String? = null
 ) {
@@ -653,11 +1083,6 @@ fun AcMediaKey(
     }
 }
 
-/**
- * Hold gesture that consumes down + move events on [PointerEventPass.Initial] so parent scroll
- * containers never hijack the hold. Calls [onRelease] only when the tracked finger lifts or the
- * gesture is cancelled.
- */
 suspend fun PointerInputScope.detectAcHoldGesture(
     onPress: () -> Unit,
     onRelease: () -> Unit
@@ -683,13 +1108,9 @@ suspend fun PointerInputScope.detectAcHoldGesture(
 }
 
 // -----------------------------------------------------------------------------
-// 4. AcDisplay — black OP-1 panel for media
+// 4. AcDisplay — black OP-1 OLED panel for media
 // -----------------------------------------------------------------------------
 
-/**
- * Black rounded display for media: video player, waveform, timeline, meters, timecode.
- * Draw graphics inside in 1–1.5dp thin lines with the op* tokens; numbers in [AcType.Numeral].
- */
 @Composable
 fun AcDisplay(
     modifier: Modifier = Modifier,
@@ -702,20 +1123,16 @@ fun AcDisplay(
         modifier = modifier
             .clip(shape)
             .background(AcTokens.Display)
-            .innerShadow(shape, Shadow(radius = 8.dp, color = AcTokens.Well.copy(alpha = 0.9f), offset = DpOffset(0.dp, 2.dp))),
+            .innerShadow(shape, Shadow(radius = 8.dp, color = AcTokens.Well.copy(alpha = 0.92f), offset = DpOffset(0.dp, 2.dp))),
         contentAlignment = contentAlignment,
         content = content
     )
 }
 
 // -----------------------------------------------------------------------------
-// 5. AcCard
+// 5. AcCard & AcNotice (Recessed Pitch-Black OP-1 OLED Readout — Zero Candy Stripes!)
 // -----------------------------------------------------------------------------
 
-/**
- * `ui` surface card, radius 20, soft raised shadow. Optional Caption [tag] on top; put Body
- * text in [content]. No accent bars, no colored borders. With [onClick] it presses like a key.
- */
 @Composable
 fun AcCard(
     modifier: Modifier = Modifier,
@@ -725,7 +1142,7 @@ fun AcCard(
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(6.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(14.dp)
     val interaction = remember { MutableInteractionSource() }
     val pressed = rememberAcPressed(interaction, onClick != null)
     Column(
@@ -734,6 +1151,7 @@ fun AcCard(
             .then(if (pressed) Modifier else Modifier.acRaised(shape, soft = true))
             .clip(shape)
             .background(AcTokens.Ui)
+            .border(0.75.dp, AcTokens.Hairline, shape)
             .then(if (pressed) Modifier.acInset(shape) else Modifier)
             .then(
                 if (onClick != null) {
@@ -752,87 +1170,51 @@ fun AcCard(
     }
 }
 
-/** What a notice is about; picks its stripe colour (the one place op colours are used outside a display). */
 enum class AcNoticeKind {
     ERROR, SUCCESS, INFO, BUSY;
 
-    val stripe: Color
+    val indicator: Color
         get() = when (this) {
             ERROR -> AcTokens.OpRed
             SUCCESS -> AcTokens.OpGreen
             INFO -> AcTokens.OpBlue
             BUSY -> AcTokens.OpOrange
         }
-}
 
-/** 4x4 Bayer threshold matrix (values 0..15). */
-private val Bayer4 = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
-
-/** Stripe period along the 45-degree diagonal, in dither cells; the tile repeats every period. */
-private const val NOTICE_STRIPE_PERIOD = 16
-
-private val noticeTileCache = HashMap<Triple<Int, Int, Int>, ImageBitmap>()
-
-/**
- * One repeating tile of diagonal (45-degree) stripes, ordered-dithered from [stripe] onto [base]:
- * each stripe fades in and out along the diagonal, thresholded per cell by the Bayer matrix.
- * Built once per (colours, cell size) and drawn as a repeating shader, so it costs nothing per frame.
- */
-internal fun noticeStripeTile(stripe: Color, base: Color, cellPx: Int): ImageBitmap {
-    val key = Triple(stripe.toArgb(), base.toArgb(), cellPx)
-    return synchronized(noticeTileCache) {
-        noticeTileCache.getOrPut(key) {
-            val cells = NOTICE_STRIPE_PERIOD
-            val size = cells * cellPx
-            val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
-            val on = stripe.toArgb()
-            val off = base.toArgb()
-            for (cy in 0 until cells) for (cx in 0 until cells) {
-                // Triangle wave across the diagonal: 0 at the stripe edge, 1 at its centre.
-                val phase = ((cx + cy) % cells).toFloat() / cells
-                val intensity = 1f - kotlin.math.abs(phase * 2f - 1f)
-                val threshold = (Bayer4[(cy % 4) * 4 + (cx % 4)] + 0.5f) / 16f
-                val color = if (intensity * 0.85f > threshold) on else off
-                for (py in 0 until cellPx) for (px in 0 until cellPx) {
-                    bmp.setPixel(cx * cellPx + px, cy * cellPx + py, color)
-                }
-            }
-            bmp.asImageBitmap()
+    val tagLabel: String
+        get() = when (this) {
+            ERROR -> "ALERT"
+            SUCCESS -> "SYNC"
+            INFO -> "INFO"
+            BUSY -> "LIVE"
         }
-    }
 }
 
 /**
- * Notice (Ryan, 2026-11-28): toasts, error / notice lines, progress and the return-to-last-video
- * card. A raised card whose rim is a dithered diagonal stripe in the [kind] colour; the content
- * sits on a solid `ui` panel inside it so the text stays fully legible.
+ * Recessed pitch-black OP-1 OLED readout window (`Option A`, approved 2026-11-28):
+ * Squared 8dp black glass window set into a dark instrument bezel with a glowing status pip.
+ * Replaces diagonal candy stripes everywhere and never mimics Android OS notification pills.
  */
 @Composable
 fun AcNotice(
     kind: AcNoticeKind,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(6.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(20.dp)
-    val inner = RoundedCornerShape(15.dp)
+    val shape = RoundedCornerShape(8.dp)
     val interaction = remember { MutableInteractionSource() }
     val pressed = rememberAcPressed(interaction, onClick != null)
-    val density = LocalDensity.current
-    val cellPx = with(density) { 1.5.dp.roundToPx() }.coerceAtLeast(1)
-    val stripe = kind.stripe
-    val base = AcTokens.Ui
     Column(
         modifier = modifier
             .acSink(pressed, 1.dp)
-            .then(if (pressed) Modifier else Modifier.acRaised(shape, soft = true))
+            .dropShadow(shape, Shadow(radius = 0.dp, color = AcTokens.ChassisHi, offset = DpOffset(0.dp, 1.dp)))
             .clip(shape)
-            .drawWithCache {
-                val brush = ShaderBrush(ImageShader(noticeStripeTile(stripe, base, cellPx), TileMode.Repeated, TileMode.Repeated))
-                onDrawBehind { drawRect(brush) }
-            }
+            .background(AcTokens.Display)
+            .border(1.25.dp, AcTokens.MediaKey, shape)
+            .innerShadow(shape, Shadow(radius = 6.dp, color = Color.Black.copy(alpha = 0.92f), offset = DpOffset(0.dp, 2.dp)))
             .then(
                 if (onClick != null) {
                     Modifier.clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
@@ -841,10 +1223,6 @@ fun AcNotice(
                 }
             )
             .semantics { stateDescription = kind.name.lowercase() }
-            .padding(5.dp)
-            .clip(inner)
-            .background(base)
-            .then(if (pressed) Modifier.acInset(inner) else Modifier)
             .padding(contentPadding),
         verticalArrangement = verticalArrangement,
         content = content
@@ -852,9 +1230,7 @@ fun AcNotice(
 }
 
 /**
- * Picture tile key (approved in the studio mockup, 2026-11-28): an [AcCard]-shaped raised `ui`
- * tile (radius 16) holding a small [AcDisplay] picture over a Label. `selected = true` turns it red
- * with white text, like [AcKey]. Use for visual choices: transitions, B-roll framing.
+ * Picture tile key: raised `ui` tile holding a small [AcDisplay] picture over a Label.
  */
 @Composable
 fun AcTileKey(
@@ -865,7 +1241,7 @@ fun AcTileKey(
     enabled: Boolean = true,
     picture: @Composable BoxScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(10.dp)
     val interaction = remember { MutableInteractionSource() }
     val pressed = rememberAcPressed(interaction, enabled)
     val fg = when {
@@ -881,14 +1257,14 @@ fun AcTileKey(
             .then(if (pressed) Modifier else Modifier.acRaised(shape, red = selected, soft = true))
             .clip(shape)
             .background(if (selected) AcTokens.Red else AcTokens.Ui)
-            .then(if (pressed) Modifier.acInset(shape, red = selected) else Modifier)
+            .border(0.75.dp, if (selected) AcTokens.RedLo else AcTokens.Hairline, shape)
             .padding(6.dp)
             .alpha(if (enabled) 1f else 0.5f),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         AcDisplay(
-            radius = 10.dp,
+            radius = 7.dp,
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
@@ -899,15 +1275,15 @@ fun AcTileKey(
     }
 }
 
-/** On/off LED (red glow on, dark off), the same light as the [AcMediaKey] toggle LED. */
+/** Chassis-mounted recessed pin-hole LED. */
 @Composable
-fun AcLed(on: Boolean, modifier: Modifier = Modifier, size: Dp = 8.dp) {
+fun AcLed(on: Boolean, modifier: Modifier = Modifier, size: Dp = 7.dp, activeColor: Color = AcTokens.KoOrange) {
     Box(
         modifier
             .size(size)
-            .then(if (on) Modifier.dropShadow(CircleShape, Shadow(radius = 6.dp, color = AcTokens.RedHi)) else Modifier)
+            .then(if (on) Modifier.dropShadow(CircleShape, Shadow(radius = 5.dp, color = activeColor)) else Modifier)
             .clip(CircleShape)
-            .background(if (on) AcTokens.RedHi else AcTokens.MediaKeyLo)
+            .background(if (on) activeColor else AcTokens.MediaKeyLo)
     )
 }
 
@@ -918,7 +1294,6 @@ fun AcLed(on: Boolean, modifier: Modifier = Modifier, size: Dp = 8.dp) {
 private val FieldTextStyle: TextStyle
     get() = AcType.Body.copy(fontSize = 16.sp, lineHeight = 22.sp)
 
-/** Recessed well text field (inset shadow), Inter 16. Replaces Material OutlinedTextField. */
 @Composable
 fun AcField(
     value: String,
@@ -936,7 +1311,7 @@ fun AcField(
     textStyle: TextStyle = FieldTextStyle,
     trailing: (@Composable RowScope.() -> Unit)? = null
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(10.dp)
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
@@ -955,12 +1330,12 @@ fun AcField(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 46.dp)
                     .clip(shape)
                     .background(AcTokens.Chassis)
-                    .innerShadow(shape, Shadow(radius = 6.dp, color = AcTokens.RaiseShadow.copy(alpha = if (AcTokens.isDark) 0.65f else 0.35f), offset = DpOffset(2.dp, 3.dp)))
-                    .innerShadow(shape, Shadow(radius = 5.dp, color = AcTokens.RaiseHighlight.copy(alpha = if (AcTokens.isDark) 0.4f else 0.8f), offset = DpOffset((-2).dp, (-2).dp)))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .border(1.dp, AcTokens.Hairline, shape)
+                    .innerShadow(shape, Shadow(radius = 5.dp, color = AcTokens.RaiseShadow.copy(alpha = if (AcTokens.isDark) 0.7f else 0.28f), offset = DpOffset(1.5.dp, 2.dp)))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -976,7 +1351,6 @@ fun AcField(
     )
 }
 
-/** [AcField] backed by a [TextFieldState] (for fields observed with snapshotFlow). */
 @Composable
 fun AcField(
     state: TextFieldState,
@@ -990,7 +1364,7 @@ fun AcField(
     textStyle: TextStyle = FieldTextStyle,
     trailing: (@Composable RowScope.() -> Unit)? = null
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(10.dp)
     BasicTextField(
         state = state,
         modifier = modifier,
@@ -1003,12 +1377,12 @@ fun AcField(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 46.dp)
                     .clip(shape)
                     .background(AcTokens.Chassis)
-                    .innerShadow(shape, Shadow(radius = 6.dp, color = AcTokens.RaiseShadow.copy(alpha = if (AcTokens.isDark) 0.65f else 0.35f), offset = DpOffset(2.dp, 3.dp)))
-                    .innerShadow(shape, Shadow(radius = 5.dp, color = AcTokens.RaiseHighlight.copy(alpha = if (AcTokens.isDark) 0.4f else 0.8f), offset = DpOffset((-2).dp, (-2).dp)))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .border(1.dp, AcTokens.Hairline, shape)
+                    .innerShadow(shape, Shadow(radius = 5.dp, color = AcTokens.RaiseShadow.copy(alpha = if (AcTokens.isDark) 0.7f else 0.28f), offset = DpOffset(1.5.dp, 2.dp)))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -1025,13 +1399,9 @@ fun AcField(
 }
 
 // -----------------------------------------------------------------------------
-// 7. AcPanel — chassis grouping panel with bevel
+// 7. AcPanel — chassis grouping panel with machined 1dp seam
 // -----------------------------------------------------------------------------
 
-/**
- * Chassis-colored grouping panel with a bevel (Recorder body). [raised] lifts it off the screen
- * with a soft drop shadow, as for the Recorder block on Spark.
- */
 @Composable
 fun AcPanel(
     modifier: Modifier = Modifier,
@@ -1040,25 +1410,25 @@ fun AcPanel(
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(10.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(22.dp)
-    val seamColor = AcTokens.Hairline
+    val shape = RoundedCornerShape(16.dp)
+    val seamColor = AcTokens.Seam
     Column(
         modifier = modifier
             .then(
-                if (raised) Modifier.dropShadow(shape, Shadow(radius = 20.dp, color = AcTokens.RaiseShadow.copy(alpha = if (AcTokens.isDark) 0.65f else 0.3f), offset = DpOffset(0.dp, 10.dp)))
+                if (raised) Modifier.dropShadow(shape, Shadow(radius = 14.dp, color = AcTokens.RaiseShadow.copy(alpha = if (AcTokens.isDark) 0.65f else 0.22f), offset = DpOffset(0.dp, 6.dp)))
                 else Modifier
             )
             .clip(shape)
             .background(AcTokens.Chassis)
             .drawBehind {
-                val r = 22.dp.toPx()
+                val r = 16.dp.toPx()
                 val stroke = 1.dp.toPx()
                 drawRoundRect(
                     color = seamColor,
                     topLeft = Offset(stroke / 2f, stroke / 2f),
                     size = Size(size.width - stroke, size.height - stroke),
                     cornerRadius = CornerRadius(r, r),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(stroke)
+                    style = Stroke(stroke)
                 )
             }
             .innerShadow(shape, Shadow(radius = 0.dp, color = AcTokens.ChassisHi, offset = DpOffset(0.dp, 1.dp)))
