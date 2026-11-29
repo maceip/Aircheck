@@ -33,6 +33,9 @@ data class AcPalette(
     val pocketShadow: Color,
     val txPill: Color,
     val txPillSkirt: Color,
+    val lcdBg: Color,
+    val lcdInk: Color,
+    val lcdBezel: Color,
     val raiseHighlight: Color,
     val raiseShadow: Color
 )
@@ -61,6 +64,9 @@ val LightAcPalette = AcPalette(
     pocketShadow = Color(0x52232421),
     txPill = Color(0xFFD9DAD6),
     txPillSkirt = Color(0xFF999A95),
+    lcdBg = Color(0xFFDFE4E8),
+    lcdInk = Color(0xFF111315),
+    lcdBezel = Color(0xFF26282C),
     raiseHighlight = Color.White,
     raiseShadow = Color(0xFF52534F)
 )
@@ -89,6 +95,9 @@ val DarkAcPalette = AcPalette(
     pocketShadow = Color(0xCC000000),
     txPill = Color(0xFF26262B),
     txPillSkirt = Color(0xFF0C0C0F),
+    lcdBg = Color(0xFF14171C),
+    lcdInk = Color(0xFFF0F3F7),
+    lcdBezel = Color(0xFF2C2E35),
     raiseHighlight = Color(0x22FFFFFF),
     raiseShadow = Color(0xFF000000)
 )
@@ -139,6 +148,9 @@ object AcTokens {
     val PocketShadow: Color get() = palette.pocketShadow
     val TxPill: Color get() = palette.txPill
     val TxPillSkirt: Color get() = palette.txPillSkirt
+    val LcdBg: Color get() = palette.lcdBg
+    val LcdInk: Color get() = palette.lcdInk
+    val LcdBezel: Color get() = palette.lcdBezel
 
     /** Highlight / cast shadow endpoints. */
     val RaiseHighlight: Color get() = palette.raiseHighlight

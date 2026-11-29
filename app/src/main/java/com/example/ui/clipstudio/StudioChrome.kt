@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -155,9 +156,30 @@ fun StudioTopBar(
     }
 }
 
+@Composable
+private fun TxLcdActivityBars(
+    color: Color,
+    leftFill: Float = 0.85f,
+    rightFill: Float = 0.58f,
+    modifier: Modifier = Modifier
+) {
+    val trackColor = AcTokens.LcdInk.copy(alpha = 0.16f)
+    Canvas(modifier.size(width = 8.dp, height = 22.dp)) {
+        val barW = 3.dp.toPx()
+        val gap = size.width - barW * 2f
+        val rx = barW + gap.coerceAtLeast(1f)
+        drawRect(trackColor, Offset(0f, 0f), Size(barW, size.height))
+        drawRect(trackColor, Offset(rx, 0f), Size(barW, size.height))
+        val lh = (size.height * leftFill.coerceIn(0.15f, 1f))
+        val rh = (size.height * rightFill.coerceIn(0.15f, 1f))
+        drawRect(color, Offset(0f, size.height - lh), Size(barW, lh))
+        drawRect(color, Offset(rx, size.height - rh), Size(barW, rh))
+    }
+}
+
 /**
- * Recessed pitch-black OP-1 OLED toast strip below the top bar: glowing status pip, Doto tag,
- * monospace message, and dark square mechanical [OK] keycap (zero candy stripes, zero OS-pill look).
+ * TX-6 flush backlit technical LCD toast (`v32-notice-opt-b`, approved 2026-11-28):
+ * Dual TX-6 activity bars, technical header + monospace message, and recessed SIGMA pocket [OK] key.
  */
 @Composable
 fun BoxScope.StudioToast(
@@ -182,43 +204,45 @@ fun BoxScope.StudioToast(
         onClick = onDismiss,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Box(
-                Modifier
-                    .size(7.dp)
-                    .dropShadow(CircleShape, Shadow(radius = 5.dp, color = kind.indicator))
-                    .clip(CircleShape)
-                    .background(kind.indicator)
-            )
-            Text(
-                text = kind.tagLabel,
-                style = AcType.Step.copy(fontSize = 11.sp, color = AcTokens.OpGrey),
-                maxLines = 1
-            )
-            Text(
-                text = message,
-                style = AcType.Label.copy(color = AcTokens.DisplayInk, fontSize = 12.sp),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TxLcdActivityBars(color = AcTokens.LcdInk)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = "RIG NOTICE · ${kind.tagLabel}",
+                    style = AcType.Caption.copy(fontSize = 8.8.sp, color = AcTokens.LcdInk.copy(alpha = 0.68f), fontWeight = FontWeight.Bold),
+                    maxLines = 1
+                )
+                Text(
+                    text = message,
+                    style = AcType.Label.copy(color = AcTokens.LcdInk, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(AcTokens.MediaKey)
-                    .border(0.75.dp, AcTokens.MediaKeyHi, RoundedCornerShape(4.dp))
-                    .clickable(role = Role.Button, onClick = onDismiss)
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
-                    .testTag("cs_toast_ok"),
-                contentAlignment = Alignment.Center
+                    .clip(CircleShape)
+                    .background(AcTokens.PocketBg)
+                    .padding(2.5.dp)
             ) {
-                Text("OK", style = AcType.Caption.copy(color = AcTokens.DisplayInk, fontWeight = FontWeight.Bold, fontSize = 9.5.sp))
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(AcTokens.Chassis)
+                        .border(0.75.dp, AcTokens.Hairline, CircleShape)
+                        .clickable(role = Role.Button, onClick = onDismiss)
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                        .testTag("cs_toast_ok"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("OK", style = AcType.Caption.copy(color = AcTokens.Ink, fontWeight = FontWeight.Bold, fontSize = 9.5.sp))
+                }
             }
         }
     }
 }
 
-/** Tappable recessed OLED alert / info strip (zero candy stripes). */
+/** Tappable TX-6 backlit technical LCD alert / info strip (`v32-notice-opt-b`). */
 @Composable
 fun StudioStatusLine(
     error: String?,
@@ -231,6 +255,7 @@ fun StudioStatusLine(
         !notice.isNullOrBlank() -> Triple(notice, AcNoticeKind.INFO, onDismissNotice)
         else -> return
     }
+    val barColor = if (kind == AcNoticeKind.ERROR) AcTokens.Red else AcTokens.LcdInk
     AcNotice(
         kind = kind,
         modifier = Modifier
@@ -240,19 +265,14 @@ fun StudioStatusLine(
         onClick = dismiss,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(
-                Modifier
-                    .size(7.dp)
-                    .dropShadow(CircleShape, Shadow(radius = 5.dp, color = kind.indicator))
-                    .clip(CircleShape)
-                    .background(kind.indicator)
-            )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            TxLcdActivityBars(color = barColor, leftFill = 0.9f, rightFill = 0.45f)
             Text(
                 text = text,
                 style = AcType.Label.copy(
-                    color = if (kind == AcNoticeKind.ERROR) AcTokens.OpRed else AcTokens.DisplayInk,
-                    fontSize = 12.sp
+                    color = if (kind == AcNoticeKind.ERROR) AcTokens.Red else AcTokens.LcdInk,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
                 ),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -263,8 +283,10 @@ fun StudioStatusLine(
 }
 
 /**
- * Recessed pitch-black OP-1 OLED progress readout (`cs_busy_box`):
- * Glowing orange pip + live substage label + measured numeral % + 16-cell segmented OP-1 progress meter.
+ * TX-6 flush backlit technical LCD progress unit (`cs_busy_box`, `v32-notice-opt-b` approved 2026-11-28):
+ * Replaces [AcPrimaryKey] inside [StudioDock] during major generations (TTS render, 200s Talking Head /
+ * Final Video render, Backdrop set generation, and Spark 4-beat AI outlining).
+ * Displays live-animated dual TX-6 activity bars, real substage + elapsed clock, measured %, and a 16-cell LCD bar.
  */
 @Composable
 fun StudioProgressDisplay(
@@ -286,12 +308,15 @@ fun StudioProgressDisplay(
         ),
         label = "busy_rail_scan"
     )
+    val phase = railScanState.value * 2f * Math.PI.toFloat()
+    val leftBar = 0.35f + 0.60f * kotlin.math.abs(kotlin.math.sin(phase))
+    val rightBar = 0.30f + 0.65f * kotlin.math.abs(kotlin.math.cos(phase * 1.3f))
     AcNotice(
         kind = AcNoticeKind.BUSY,
         modifier = modifier
             .height(height)
             .testTag(tag),
-        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 7.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
@@ -299,16 +324,10 @@ fun StudioProgressDisplay(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            Box(
-                Modifier
-                    .size(7.dp)
-                    .dropShadow(CircleShape, Shadow(radius = 5.dp, color = AcTokens.OpOrange))
-                    .clip(CircleShape)
-                    .background(AcTokens.OpOrange)
-            )
+            TxLcdActivityBars(color = AcTokens.KoOrange, leftFill = leftBar, rightFill = rightBar)
             Text(
                 text = label,
-                style = AcType.Label.copy(color = AcTokens.DisplayInk, fontSize = 12.sp),
+                style = AcType.Label.copy(color = AcTokens.LcdInk, fontSize = 12.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -316,15 +335,16 @@ fun StudioProgressDisplay(
             if (progressFraction != null) {
                 Text(
                     text = "${(target * 100f).roundToInt()}%",
-                    style = AcType.numeral(17.sp).copy(color = AcTokens.DisplayInk),
+                    style = AcType.numeral(17.sp).copy(color = AcTokens.LcdInk),
                     maxLines = 1
                 )
             }
         }
-        // 16-cell OP-1 / TX-6 segmented progress bar driven by real fraction + scan pulse on unlit cells.
+        // 16-cell TX-6 backlit LCD segmented progress bar driven by real fraction + scan pulse on unlit cells.
         val cells = 16
         val litCells = if (progressFraction != null) (animatedState.value * cells).roundToInt().coerceIn(0, cells) else 0
         val scanIdx = ((railScanState.value * (cells - litCells).coerceAtLeast(1)).toInt() + litCells).coerceIn(0, cells - 1)
+        val unlitCell = AcTokens.LcdInk.copy(alpha = 0.16f)
         Box(
             Modifier
                 .fillMaxWidth()
@@ -334,9 +354,9 @@ fun StudioProgressDisplay(
                     val cellW = ((size.width - gap * (cells - 1)) / cells).coerceAtLeast(2f)
                     for (i in 0 until cells) {
                         val c = when {
-                            i < litCells -> AcTokens.OpOrange
-                            i == scanIdx -> AcTokens.OpOrange.copy(alpha = 0.55f)
-                            else -> AcTokens.MediaKeyLo
+                            i < litCells -> AcTokens.KoOrange
+                            i == scanIdx -> AcTokens.LcdInk.copy(alpha = 0.65f)
+                            else -> unlitCell
                         }
                         drawRoundRect(
                             color = c,

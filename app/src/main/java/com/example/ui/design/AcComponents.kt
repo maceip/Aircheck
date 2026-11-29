@@ -1191,8 +1191,8 @@ enum class AcNoticeKind {
 }
 
 /**
- * Recessed pitch-black OP-1 OLED readout window (`Option A`, approved 2026-11-28):
- * Squared 8dp black glass window set into a dark instrument bezel with a glowing status pip.
+ * TX-6 flush backlit technical LCD readout window (`v32-notice-opt-b`, approved by Ryan 2026-11-28):
+ * Squared 6dp cool silver-grey backlit LCD glass set into a crisp 1.5dp dark instrument bezel.
  * Replaces diagonal candy stripes everywhere and never mimics Android OS notification pills.
  */
 @Composable
@@ -1200,11 +1200,11 @@ fun AcNotice(
     kind: AcNoticeKind,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(6.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(6.dp)
     val interaction = remember { MutableInteractionSource() }
     val pressed = rememberAcPressed(interaction, onClick != null)
     Column(
@@ -1212,9 +1212,9 @@ fun AcNotice(
             .acSink(pressed, 1.dp)
             .dropShadow(shape, Shadow(radius = 0.dp, color = AcTokens.ChassisHi, offset = DpOffset(0.dp, 1.dp)))
             .clip(shape)
-            .background(AcTokens.Display)
-            .border(1.25.dp, AcTokens.MediaKey, shape)
-            .innerShadow(shape, Shadow(radius = 6.dp, color = Color.Black.copy(alpha = 0.92f), offset = DpOffset(0.dp, 2.dp)))
+            .background(AcTokens.LcdBg)
+            .border(1.5.dp, AcTokens.LcdBezel, shape)
+            .innerShadow(shape, Shadow(radius = 4.dp, color = Color.Black.copy(alpha = if (AcTokens.isDark) 0.72f else 0.28f), offset = DpOffset(0.dp, 2.dp)))
             .then(
                 if (onClick != null) {
                     Modifier.clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
