@@ -79,6 +79,7 @@ import com.example.data.HardwareTheme
 import com.example.data.local.CasMediaStore
 import com.example.ui.RigConnectionStatus
 import com.example.ui.StudioUiState
+import com.example.ui.clipstudio.PulseSettingsCard
 import com.example.ui.clipstudio.StudioToast
 import com.example.ui.design.AcCard
 import com.example.ui.design.AcDisplay
@@ -235,6 +236,14 @@ fun SystemDeckSheet(
                             AcEngravedBracket("On this phone")
                             onDeviceModels()
                         }
+                    }
+                }
+
+                // Pulse & X Archive
+                item(key = "pulse_settings_entry") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AcEngravedBracket("Pulse")
+                        PulseSettingsCard()
                     }
                 }
 
