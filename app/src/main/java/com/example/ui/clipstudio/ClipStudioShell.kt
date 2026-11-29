@@ -95,8 +95,6 @@ fun ClipStudioShell(
         }
     }
 
-    val hasActiveIdea = draftState.document.seedTranscript.isNotBlank() || draftState.document.arcBeats.isNotEmpty()
-
     val startNewIdea: () -> Unit = {
         navHistory = emptyList()
         draftVm.resetNewDraft()
@@ -110,10 +108,6 @@ fun ClipStudioShell(
                 navHistory = if (navHistory.isNotEmpty()) navHistory.dropLast(1) else emptyList()
                 onScreen(prev ?: ClipStudioScreen.CUT)
             }
-            screen == ClipStudioScreen.SPARK && hasActiveIdea -> {
-                // Back from the 4-beat outline returns to the "+ new" empty idea view instead of exiting.
-                startNewIdea()
-            }
             navHistory.isNotEmpty() -> {
                 val prev = navHistory.last()
                 navHistory = navHistory.dropLast(1)
@@ -122,6 +116,7 @@ fun ClipStudioShell(
             screen == ClipStudioScreen.CUT -> onScreen(ClipStudioScreen.SPARK)
             screen == ClipStudioScreen.SCRIPT -> onScreen(ClipStudioScreen.SPARK)
             else -> {
+                // Never wipe an active storyline on Back; use the explicit '+' button to start a new idea.
                 val now = System.currentTimeMillis()
                 if (now - lastRootBackAtMs <= DOUBLE_BACK_EXIT_WINDOW_MS) {
                     (context as? Activity)?.finish()
@@ -133,7 +128,7 @@ fun ClipStudioShell(
         }
     }
 
-    // Always intercept Back so 4-beat SPARK returns to "+ new" and empty SPARK gets double-back protection.
+    // Always intercept Back so accidental swipes never wipe an active storyline or exit on a single tap.
     BackHandler(enabled = true) {
         navigateBack()
     }
@@ -147,14 +142,14 @@ fun ClipStudioShell(
 
     val createVideoFromText: (String) -> Unit = { text ->
         val quote = draftState.document.attachment as? XAttachment.QuotePost
-        // Persist the new CorePipelineSession to Room BEFORE auto-starting Stage 1 TTS
-        // so CoreStageWorker never races against an old or empty session.
+        // Persist the new CorePipelineSession to Room BEFORE auto-starting the unified render
+        // (Voice -> Talking Head -> Final Cut) so CoreStageWorker never races against an old session.
         studioVm.openStoryInCorePipeline(
             plainText = text,
             headline = draftState.document.arcBeats.firstOrNull()?.text.orEmpty().take(40),
             postCard = quote?.let { PostCardSource(it.handle, it.tweetId, it.snippet) },
             shotPlan = draftState.document.shotPlan,
-            autoStartTts = true
+            autoStartRender = true
         )
         navigateTo(ClipStudioScreen.CUT)
     }

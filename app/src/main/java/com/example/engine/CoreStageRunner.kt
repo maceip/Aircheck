@@ -187,6 +187,29 @@ class CoreStageRunner(
         return "Edited words re-voiced and talking head re-rendered."
     }
 
+    /**
+     * Unified single-pass video render: runs only the missing/stale stages in order
+     * (Voice -> Talking Head -> Final Studio Cut) so the user never has to step through
+     * separate audio-only, talking-head, and final-cut renders manually.
+     */
+    suspend fun renderVideo(
+        lookIdOverride: String?,
+        photoSha: String?,
+        onProgress: (Float, String) -> Unit
+    ): String {
+        val initial = session()
+        val needsVoice = !initial.hasTtsAudio || initial.unsyncedClauseIndices.isNotEmpty()
+        if (needsVoice) {
+            tts(null) { p, l -> onProgress(p, l) }
+        }
+        val afterVoice = session()
+        val needsHead = !afterVoice.hasTalkingHead || needsVoice
+        if (needsHead) {
+            head(photoSha) { p, l -> onProgress(p, l) }
+        }
+        return cut(lookIdOverride, photoSha) { p, l -> onProgress(p, l) }
+    }
+
     companion object {
         /** Progress value meaning "running, but no measured fraction": the UI shows no percent. */
         const val PROGRESS_UNKNOWN = -1f

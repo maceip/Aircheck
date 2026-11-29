@@ -54,6 +54,7 @@ class CoreStageWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 OP_SILENCE -> runner.detectSilence()
                 OP_CUT -> runner.cut(inputData.getString(KEY_LOOK_ID), photo, progress)
                 OP_RESYNC -> runner.resync(photo, progress)
+                OP_RENDER_VIDEO -> runner.renderVideo(inputData.getString(KEY_LOOK_ID), photo, progress)
                 OP_BACKDROP -> runner.backdrop(
                     inputData.getString(KEY_LOOK_ID) ?: error("look id"),
                     inputData.getString(KEY_PROMPT).orEmpty(),
@@ -126,6 +127,7 @@ class CoreStageWorker(context: Context, params: WorkerParameters) : CoroutineWor
         const val OP_SILENCE = "silence"
         const val OP_CUT = "cut"
         const val OP_RESYNC = "resync"
+        const val OP_RENDER_VIDEO = "render_video"
         const val OP_BACKDROP = "backdrop"
         private const val CHANNEL_ID = "aircheck_pipeline"
         private const val NOTIF_PROGRESS_ID = 4701
@@ -137,6 +139,7 @@ class CoreStageWorker(context: Context, params: WorkerParameters) : CoroutineWor
             OP_SILENCE -> "Detecting silence"
             OP_CUT -> "Rendering studio cut"
             OP_RESYNC -> "Re-voicing edits"
+            OP_RENDER_VIDEO -> "Rendering video"
             OP_BACKDROP -> "Generating backdrop"
             else -> "Pipeline"
         }

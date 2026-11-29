@@ -144,8 +144,25 @@ fun pipelineLedStateFor(state: StudioUiState): com.example.ui.clipstudio.Pipelin
     val session = state.corePipelineSession
     val busy = state.isCoreStageBusy
     val op = state.coreStageOp
-    fun stage(done: Boolean, vararg ops: String): com.example.ui.clipstudio.LedState = when {
-        busy && op in ops -> com.example.ui.clipstudio.LedState.WORKING
+    val voiceDone = !session.ttsVoiceSha.isNullOrBlank() && session.unsyncedClauseIndices.isEmpty()
+    val headDone = !session.talkingHeadSha.isNullOrBlank() && session.unsyncedClauseIndices.isEmpty()
+    val cutDone = !session.finalVideoSha.isNullOrBlank()
+    val voiceWorking = busy && (
+        op == CoreStageWorker.OP_TTS ||
+            op == CoreStageWorker.OP_RESYNC ||
+            (op == CoreStageWorker.OP_RENDER_VIDEO && !voiceDone)
+        )
+    val headWorking = busy && (
+        op == CoreStageWorker.OP_HEAD ||
+            (op == CoreStageWorker.OP_RESYNC && voiceDone) ||
+            (op == CoreStageWorker.OP_RENDER_VIDEO && voiceDone && !headDone)
+        )
+    val cutWorking = busy && (
+        op == CoreStageWorker.OP_CUT ||
+            (op == CoreStageWorker.OP_RENDER_VIDEO && voiceDone && headDone)
+        )
+    fun led(done: Boolean, working: Boolean): com.example.ui.clipstudio.LedState = when {
+        working -> com.example.ui.clipstudio.LedState.WORKING
         done -> com.example.ui.clipstudio.LedState.READY
         else -> com.example.ui.clipstudio.LedState.IDLE
     }
@@ -157,9 +174,9 @@ fun pipelineLedStateFor(state: StudioUiState): com.example.ui.clipstudio.Pipelin
     }
     return com.example.ui.clipstudio.PipelineLedState(
         rig = rig,
-        voice = stage(!session.ttsVoiceSha.isNullOrBlank(), CoreStageWorker.OP_TTS, CoreStageWorker.OP_RESYNC),
-        head = stage(!session.talkingHeadSha.isNullOrBlank(), CoreStageWorker.OP_HEAD, CoreStageWorker.OP_RESYNC),
-        cut = stage(!session.finalVideoSha.isNullOrBlank(), CoreStageWorker.OP_CUT)
+        voice = led(voiceDone, voiceWorking),
+        head = led(headDone, headWorking),
+        cut = led(cutDone, cutWorking)
     )
 }
 
@@ -746,7 +763,8 @@ class StudioViewModel internal constructor(
         headline: String = "",
         postCard: PostCardSource? = null,
         shotPlan: List<List<ShotSpec>> = emptyList(),
-        autoStartTts: Boolean = false
+        autoStartTts: Boolean = false,
+        autoStartRender: Boolean = false
     ) {
         val clean = plainText.trim()
         if (clean.isBlank()) {
@@ -864,11 +882,12 @@ class StudioViewModel internal constructor(
                     savedOverlays = mergedOverlays,
                     openCorePipelineEvent = true,
                     errorMessage = null,
-                    statusNotice = "Story loaded in Core Pipeline (01 TTS)."
+                    statusNotice = if (autoStartRender) null else "Story loaded in Core Pipeline."
                 )
             }
-            if (autoStartTts) {
-                runCoreStage1Tts()
+            when {
+                autoStartRender -> runFullVideoRender()
+                autoStartTts -> runCoreStage1Tts()
             }
         }
     }
@@ -1100,6 +1119,18 @@ class StudioViewModel internal constructor(
         )
     }
 
+    /**
+     * Unified single-pass render (Voice -> Talking Head -> Final Cut), skipping any stages that
+     * are already current. Survives backgrounding via [CoreStageWorker].
+     */
+    fun runFullVideoRender() {
+        if (_uiState.value.isCoreStageBusy) return
+        startCoreStage(
+            CoreStageWorker.OP_RENDER_VIDEO,
+            mapOf(CoreStageWorker.KEY_LOOK_ID to null, CoreStageWorker.KEY_PHOTO_SHA to activePhotoSha())
+        )
+    }
+
     /** Direct 50 Hz mic RMS flow for [com.example.ui.clipstudio.VoiceGlowDitherOverlay] (zero full-screen recomposition). */
     val liveRmsFlow: StateFlow<Float> get() = vadAudioEngine.liveRmsLevel
 
@@ -1195,7 +1226,7 @@ class StudioViewModel internal constructor(
             studioSaveMutex.withLock {
                 kotlinx.coroutines.withContext(Dispatchers.IO) {
                     localRepo.saveCorePipelineSession(snapshotSession)
-                    if (op == CoreStageWorker.OP_CUT && snapshotDefaultLook != null) {
+                    if ((op == CoreStageWorker.OP_CUT || op == CoreStageWorker.OP_RENDER_VIDEO) && snapshotDefaultLook != null) {
                         localRepo.saveNewsroomLook(snapshotDefaultLook)
                         localRepo.setDefaultNewsroomLook(snapshotDefaultLook.id)
                     }
