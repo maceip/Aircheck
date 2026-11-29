@@ -416,9 +416,14 @@ private fun BoxScope.OverlayMiniature(ovl: SavedNewsroomOverlay, accentHex: Stri
     }
 }
 
-/** Backdrop plate, else presenter photo, else lit studio colour, with the look's grade and border. */
+/** Backdrop plate + presenter portrait (custom CAS file or synced HeyGen look URL), with the look's grade and border. */
 @Composable
-internal fun LookBackdropLayer(look: NewsroomLook, anchorPhotoFile: File?, modifier: Modifier = Modifier) {
+internal fun LookBackdropLayer(
+    look: NewsroomLook,
+    anchorPhotoFile: File?,
+    modifier: Modifier = Modifier,
+    fallbackPortraitUrl: String? = null
+) {
     val gain = 2.0.pow(look.brightnessEv).toFloat()
     val (rT, bT) = when (look.light) {
         NewsroomLook.LIGHT_WARM -> 1.08f to 0.9f
@@ -443,22 +448,37 @@ internal fun LookBackdropLayer(look: NewsroomLook, anchorPhotoFile: File?, modif
         Color((base.red * gain).coerceIn(0f, 1f), (base.green * gain).coerceIn(0f, 1f), (base.blue * gain).coerceIn(0f, 1f), 1f)
     }
     val blurMod = if (Build.VERSION.SDK_INT >= 31 && blurDp > 0.dp) Modifier.blur(blurDp) else Modifier
-    Box(modifier) {
+    val portraitModel: Any? = anchorPhotoFile?.takeIf { it.isFile } ?: fallbackPortraitUrl?.takeIf { it.isNotBlank() }
+    Box(modifier, contentAlignment = Alignment.Center) {
         val plate = look.plateUrl
         when {
-            !plate.isNullOrBlank() -> AsyncImage(
-                model = plate,
-                contentDescription = "Backdrop plate",
-                contentScale = ContentScale.Crop,
-                colorFilter = ColorFilter.colorMatrix(matrix),
-                modifier = Modifier.fillMaxSize().then(blurMod).testTag("cs_look_plate")
-            )
-            anchorPhotoFile != null && anchorPhotoFile.isFile -> AsyncImage(
-                model = anchorPhotoFile,
+            !plate.isNullOrBlank() -> {
+                AsyncImage(
+                    model = plate,
+                    contentDescription = "Backdrop plate",
+                    contentScale = ContentScale.Crop,
+                    colorFilter = ColorFilter.colorMatrix(matrix),
+                    modifier = Modifier.fillMaxSize().then(blurMod).testTag("cs_look_plate")
+                )
+                if (portraitModel != null) {
+                    AsyncImage(
+                        model = portraitModel,
+                        contentDescription = "Presenter preview",
+                        contentScale = ContentScale.Crop,
+                        colorFilter = ColorFilter.colorMatrix(matrix),
+                        modifier = Modifier
+                            .fillMaxSize(0.76f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, AcTokens.DisplayInk.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                    )
+                }
+            }
+            portraitModel != null -> AsyncImage(
+                model = portraitModel,
                 contentDescription = "Presenter preview",
                 contentScale = ContentScale.Crop,
                 colorFilter = ColorFilter.colorMatrix(matrix),
-                modifier = Modifier.fillMaxSize().then(blurMod)
+                modifier = Modifier.fillMaxSize()
             )
             else -> Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(ambient, AcTokens.Display), radius = 480f)))
         }

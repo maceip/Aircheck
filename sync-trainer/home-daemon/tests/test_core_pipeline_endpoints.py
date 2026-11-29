@@ -518,3 +518,100 @@ def test_media_providers_endpoint_and_heygen_controls(
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_perturb_portrait_and_voice_pace_tuning(tmp_path: pathlib.Path) -> None:
+    import base64
+    import io
+    import time
+    from PIL import Image
+
+    bundles_dir = tmp_path / "bundles"
+    bundles_dir.mkdir(parents=True)
+    prefs_file = tmp_path / "preferences.jsonl"
+    renders_dir = tmp_path / "renders"
+    renders_dir.mkdir(parents=True)
+
+    def fake_tts_runner(text: str, out_wav: pathlib.Path) -> dict[str, object]:
+        _write_sine_wav(out_wav, duration_sec=2.0)
+        return {"text_len": len(text)}
+
+    server = create_ota_server(
+        host="127.0.0.1",
+        port=0,
+        bundles_root=bundles_dir,
+        preferences_path=prefs_file,
+        renders_dir=renders_dir,
+        tts_runner=fake_tts_runner,
+        quiet=True,
+    )
+
+    captured_prompts: list[str] = []
+
+    def fake_portrait_runner(src_jpg: pathlib.Path, full_prompt: str, aspect: str, work: pathlib.Path) -> None:
+        assert src_jpg.is_file() and src_jpg.stat().st_size > 0
+        captured_prompts.append(full_prompt)
+        Image.new("RGB", (360, 640), (42, 68, 110)).save(work / "edited_01.png", format="PNG")
+
+    server.render_manager._portrait_runner = fake_portrait_runner  # type: ignore[attr-defined]
+    host, port = server.server_address[:2]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        # 1. Verify async /v1/studio/perturb-portrait?async=1 round-trip + downloadable JPEG
+        buf = io.BytesIO()
+        Image.new("RGB", (240, 320), (180, 140, 120)).save(buf, format="JPEG", quality=90)
+        src_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+        req = urllib.request.Request(
+            f"http://{host}:{port}/v1/studio/perturb-portrait?async=1",
+            data=json.dumps({
+                "prompt": "Wearing a dark crewneck in a rainy Tokyo night studio",
+                "aspect": "9:16",
+                "photo_jpeg_base64": src_b64,
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            assert resp.status == 202
+            enq = json.loads(resp.read().decode("utf-8"))
+        job_id = enq["job_id"]
+
+        result = None
+        for _ in range(40):
+            with urllib.request.urlopen(f"http://{host}:{port}/v1/jobs/{job_id}") as jr:
+                snap = json.loads(jr.read().decode("utf-8"))
+            if snap["status"] == "READY":
+                result = snap["result"]
+                break
+            time.sleep(0.05)
+        assert result is not None
+        assert result["portrait_id"].startswith("portrait_")
+        assert "Tokyo night studio" in captured_prompts[0]
+        with urllib.request.urlopen(f"http://{host}:{port}{result['url']}") as img_resp:
+            jpg_bytes = img_resp.read()
+        assert jpg_bytes[:2] == b"\xff\xd8"
+
+        # 2. Verify voice_pace + voice_expressiveness + reference_wav_base64 in /v1/core/tts
+        ref_wav = tmp_path / "ref.wav"
+        _write_sine_wav(ref_wav, duration_sec=1.0)
+        tts_req = urllib.request.Request(
+            f"http://{host}:{port}/v1/core/tts",
+            data=json.dumps({
+                "project_id": "proj_pace",
+                "clauses": [{"id": "c1", "spoken_text": "Testing accelerated studio delivery."}],
+                "voice_pace": 1.25,
+                "voice_expressiveness": 0.65,
+                "reference_wav_base64": base64.b64encode(ref_wav.read_bytes()).decode("ascii"),
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(tts_req) as tr:
+            tts_out = json.loads(tr.read().decode("utf-8"))
+        # 2.0s at 1.25x pace -> ~1600ms
+        assert 1450 <= tts_out["duration_ms"] <= 1750
+    finally:
+        server.shutdown()
+        server.server_close()

@@ -103,7 +103,7 @@ fun ClipStudioShell(
 
     val navigateBack: () -> Unit = {
         when {
-            screen == ClipStudioScreen.NEWSROOM || screen == ClipStudioScreen.BACKDROP -> {
+            screen == ClipStudioScreen.NEWSROOM -> {
                 val prev = navHistory.lastOrNull()
                 navHistory = if (navHistory.isNotEmpty()) navHistory.dropLast(1) else emptyList()
                 onScreen(prev ?: ClipStudioScreen.CUT)
@@ -113,7 +113,8 @@ fun ClipStudioShell(
                 navHistory = navHistory.dropLast(1)
                 onScreen(prev)
             }
-            screen == ClipStudioScreen.CUT -> onScreen(ClipStudioScreen.SPARK)
+            screen == ClipStudioScreen.CUT -> onScreen(ClipStudioScreen.BACKDROP)
+            screen == ClipStudioScreen.BACKDROP -> onScreen(ClipStudioScreen.SPARK)
             screen == ClipStudioScreen.SCRIPT -> onScreen(ClipStudioScreen.SPARK)
             else -> {
                 // Never wipe an active storyline on Back; use the explicit '+' button to start a new idea.
@@ -136,22 +137,23 @@ fun ClipStudioShell(
     val navigate: (Int) -> Unit = { n ->
         when (n) {
             1 -> navigateTo(ClipStudioScreen.SPARK)
-            2, 3 -> navigateTo(ClipStudioScreen.CUT)
+            2 -> navigateTo(ClipStudioScreen.BACKDROP)
+            3 -> navigateTo(ClipStudioScreen.CUT)
         }
     }
 
     val createVideoFromText: (String) -> Unit = { text ->
         val quote = draftState.document.attachment as? XAttachment.QuotePost
-        // Persist the new CorePipelineSession to Room BEFORE auto-starting the unified render
-        // (Voice -> Talking Head -> Final Cut) so CoreStageWorker never races against an old session.
+        // Stage 1 -> Stage 2 (`02 PICTURE`): save the script session without prematurely burning a 200s
+        // video render so the user can see, pick, and perturb their portrait & studio frame first!
         studioVm.openStoryInCorePipeline(
             plainText = text,
             headline = draftState.document.arcBeats.firstOrNull()?.text.orEmpty().take(40),
             postCard = quote?.let { PostCardSource(it.handle, it.tweetId, it.snippet) },
             shotPlan = draftState.document.shotPlan,
-            autoStartRender = true
+            autoStartRender = false
         )
-        navigateTo(ClipStudioScreen.CUT)
+        navigateTo(ClipStudioScreen.BACKDROP)
     }
 
     val activeToast = draftState.toastMessage ?: studioState.toastMessage
@@ -212,6 +214,15 @@ fun ClipStudioShell(
                     state = studioState,
                     vm = studioVm,
                     onBack = navigateBack,
+                    onNavigate = navigate,
+                    onOpenSettings = onOpenSettings,
+                    onOpenNewsroom = { navigateTo(ClipStudioScreen.NEWSROOM) },
+                    onStartRenderToCut = {
+                        studioVm.runFullVideoRender()
+                        navigateTo(ClipStudioScreen.CUT)
+                    },
+                    onNewIdea = startNewIdea,
+                    showBackKey = navHistory.lastOrNull() == ClipStudioScreen.NEWSROOM,
                     renderGlobalOverlays = false
                 )
             }

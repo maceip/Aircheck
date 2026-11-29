@@ -51,6 +51,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -95,8 +97,9 @@ data class PipelineLedState(
 )
 
 /**
- * Top bar for the 2-stage flow: Doto step header ("01 SPARK" with the active word in red, the other
- * step number muted and tappable) plus trailing SIGMA pocket keys.
+ * Top bar for the 3-stage creator progression (`01 SPARK` -> `02 PICTURE` -> `03 CUT`):
+ * Doto step header with the active stage word in red, inactive step numbers muted & tappable,
+ * plus trailing SIGMA pocket keys.
  */
 @Composable
 fun StudioTopBar(
@@ -105,8 +108,8 @@ fun StudioTopBar(
     modifier: Modifier = Modifier,
     trailing: @Composable RowScope.() -> Unit = {}
 ) {
-    val normalizedActive = if (activeStage >= 2) 2 else 1
-    val stageNames = listOf("SPARK", "CUT")
+    val normalizedActive = activeStage.coerceIn(1, 3)
+    val stageNames = listOf("SPARK", "PICTURE", "CUT")
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -159,8 +162,8 @@ fun StudioTopBar(
 @Composable
 private fun TxLcdActivityBars(
     color: Color,
-    leftFill: Float = 0.85f,
-    rightFill: Float = 0.58f,
+    leftFill: () -> Float = { 0.85f },
+    rightFill: () -> Float = { 0.58f },
     modifier: Modifier = Modifier
 ) {
     val trackColor = AcTokens.LcdInk.copy(alpha = 0.16f)
@@ -170,8 +173,8 @@ private fun TxLcdActivityBars(
         val rx = barW + gap.coerceAtLeast(1f)
         drawRect(trackColor, Offset(0f, 0f), Size(barW, size.height))
         drawRect(trackColor, Offset(rx, 0f), Size(barW, size.height))
-        val lh = (size.height * leftFill.coerceIn(0.15f, 1f))
-        val rh = (size.height * rightFill.coerceIn(0.15f, 1f))
+        val lh = (size.height * leftFill().coerceIn(0.15f, 1f))
+        val rh = (size.height * rightFill().coerceIn(0.15f, 1f))
         drawRect(color, Offset(0f, size.height - lh), Size(barW, lh))
         drawRect(color, Offset(rx, size.height - rh), Size(barW, rh))
     }
@@ -266,7 +269,7 @@ fun StudioStatusLine(
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            TxLcdActivityBars(color = barColor, leftFill = 0.9f, rightFill = 0.45f)
+            TxLcdActivityBars(color = barColor, leftFill = { 0.9f }, rightFill = { 0.45f })
             Text(
                 text = text,
                 style = AcType.Label.copy(
@@ -308,9 +311,6 @@ fun StudioProgressDisplay(
         ),
         label = "busy_rail_scan"
     )
-    val phase = railScanState.value * 2f * Math.PI.toFloat()
-    val leftBar = 0.35f + 0.60f * kotlin.math.abs(kotlin.math.sin(phase))
-    val rightBar = 0.30f + 0.65f * kotlin.math.abs(kotlin.math.cos(phase * 1.3f))
     AcNotice(
         kind = AcNoticeKind.BUSY,
         modifier = modifier
@@ -324,7 +324,17 @@ fun StudioProgressDisplay(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            TxLcdActivityBars(color = AcTokens.KoOrange, leftFill = leftBar, rightFill = rightBar)
+            TxLcdActivityBars(
+                color = AcTokens.KoOrange,
+                leftFill = {
+                    val phase = railScanState.value * 2f * Math.PI.toFloat()
+                    0.35f + 0.60f * kotlin.math.abs(kotlin.math.sin(phase))
+                },
+                rightFill = {
+                    val phase = railScanState.value * 2f * Math.PI.toFloat()
+                    0.30f + 0.65f * kotlin.math.abs(kotlin.math.cos(phase * 1.3f))
+                }
+            )
             Text(
                 text = label,
                 style = AcType.Label.copy(color = AcTokens.LcdInk, fontSize = 12.sp, fontWeight = FontWeight.Bold),
@@ -340,22 +350,24 @@ fun StudioProgressDisplay(
                 )
             }
         }
-        // 16-cell TX-6 backlit LCD segmented progress bar driven by real fraction + scan pulse on unlit cells.
+        // 16-cell TX-6 backlit LCD segmented progress bar driven strictly in the draw phase (zero 60 Hz recompositions!).
         val cells = 16
-        val litCells = if (progressFraction != null) (animatedState.value * cells).roundToInt().coerceIn(0, cells) else 0
-        val scanIdx = ((railScanState.value * (cells - litCells).coerceAtLeast(1)).toInt() + litCells).coerceIn(0, cells - 1)
         val unlitCell = AcTokens.LcdInk.copy(alpha = 0.16f)
+        val scanCell = AcTokens.LcdInk.copy(alpha = 0.65f)
+        val litCell = AcTokens.KoOrange
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(5.dp)
                 .drawBehind {
+                    val litCells = if (progressFraction != null) (animatedState.value * cells).roundToInt().coerceIn(0, cells) else 0
+                    val scanIdx = ((railScanState.value * (cells - litCells).coerceAtLeast(1)).toInt() + litCells).coerceIn(0, cells - 1)
                     val gap = 2.dp.toPx()
                     val cellW = ((size.width - gap * (cells - 1)) / cells).coerceAtLeast(2f)
                     for (i in 0 until cells) {
                         val c = when {
-                            i < litCells -> AcTokens.KoOrange
-                            i == scanIdx -> AcTokens.LcdInk.copy(alpha = 0.65f)
+                            i < litCells -> litCell
+                            i == scanIdx -> scanCell
                             else -> unlitCell
                         }
                         drawRoundRect(
@@ -367,6 +379,73 @@ fun StudioProgressDisplay(
                     }
                 }
         )
+    }
+}
+
+/**
+ * Animated TP-7 precision tape-reel hardware loader displayed inside the video/picture monitor
+ * during major generations (TTS, 200s Talking Head, Final Cut, Portrait Perturbation, Backdrop Set).
+ */
+@Composable
+fun StudioReelLoader(
+    label: String,
+    progressFraction: Float? = null,
+    modifier: Modifier = Modifier
+) {
+    val spinTransition = rememberInfiniteTransition(label = "tp7_reel_spin")
+    val spinDegState = spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "tp7_reel_deg"
+    )
+    val shape = RoundedCornerShape(10.dp)
+    val ringColor = AcTokens.MediaKeyHi
+    val armColor = AcTokens.KoOrange
+    val hubColor = AcTokens.DisplayInk
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(AcTokens.Display.copy(alpha = 0.88f))
+            .border(1.25.dp, AcTokens.MediaKeyHi, shape)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Canvas(Modifier.size(44.dp)) {
+            val r = size.minDimension / 2f - 2.dp.toPx()
+            val c = Offset(size.width / 2f, size.height / 2f)
+            drawCircle(ringColor, radius = r, center = c, style = Stroke(1.5.dp.toPx()))
+            val rad = Math.toRadians(spinDegState.value.toDouble()).toFloat()
+            for (arm in 0 until 3) {
+                val a = rad + arm * (2f * Math.PI.toFloat() / 3f)
+                val ex = c.x + kotlin.math.cos(a) * r * 0.84f
+                val ey = c.y + kotlin.math.sin(a) * r * 0.84f
+                drawLine(armColor, c, Offset(ex, ey), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+            }
+            drawCircle(hubColor, radius = 4.5.dp.toPx(), center = c)
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = label,
+                style = AcType.Label.copy(color = AcTokens.DisplayInk, fontSize = 12.sp),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (progressFraction != null) {
+                Text(
+                    text = "${(progressFraction.coerceIn(0f, 1f) * 100f).roundToInt()}%",
+                    style = AcType.numeral(16.sp).copy(color = AcTokens.KoOrange),
+                    maxLines = 1
+                )
+            }
+        }
     }
 }
 

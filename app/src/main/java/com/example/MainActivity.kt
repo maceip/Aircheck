@@ -206,6 +206,12 @@ fun AircheckApp(
                         onSelectCustomAvatarPhoto = studioViewModel::selectSavedCustomAvatarPhoto,
                         onToggleVideoBackendActive = studioViewModel::toggleVideoProviderActive,
                         onToggleVoiceBackendActive = studioViewModel::toggleVoiceProviderActive,
+                        onSetVoicePace = studioViewModel::setVoicePace,
+                        onSetVoiceExpressiveness = studioViewModel::setVoiceExpressiveness,
+                        onStartVoiceRefRecording = studioViewModel::startCustomVoiceRefRecording,
+                        onStopVoiceRefRecording = studioViewModel::stopCustomVoiceRefRecording,
+                        onClearVoiceRef = studioViewModel::clearCustomVoiceRef,
+                        onAuditionVoice = studioViewModel::auditionVoiceModel,
                         onShowToast = studioViewModel::showToast,
                         onDismissToast = studioViewModel::dismissToast,
                         onDeviceModels = {

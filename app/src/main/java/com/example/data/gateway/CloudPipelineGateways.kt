@@ -577,6 +577,26 @@ class DirectMacRigGateway(
         clauses: List<CoreStoryClause>,
         task: RigTaskHandle?,
         voiceBackend: String
+    ): CoreTtsSynthesisResult = synthesizeCoreStoryTts(
+        rigBaseUrl = rigBaseUrl,
+        projectId = projectId,
+        clauses = clauses,
+        task = task,
+        voiceBackend = voiceBackend,
+        voicePace = 1.0f,
+        voiceExpressiveness = null,
+        referenceWavSha = null
+    )
+
+    override suspend fun synthesizeCoreStoryTts(
+        rigBaseUrl: String,
+        projectId: String,
+        clauses: List<CoreStoryClause>,
+        task: RigTaskHandle?,
+        voiceBackend: String,
+        voicePace: Float,
+        voiceExpressiveness: Float?,
+        referenceWavSha: String?
     ): CoreTtsSynthesisResult = withContext(Dispatchers.IO) {
         val baseUrl = normalizeMacRigBaseUrl(rigBaseUrl)
         val nonEmpty = clauses.filter { it.spokenText.isNotBlank() }
@@ -595,6 +615,19 @@ class DirectMacRigGateway(
             .put("spoken_text", nonEmpty.joinToString(" ") { it.spokenText.trim() })
             .put("clauses", clausesArr)
             .put("voice_backend", voiceBackend.trim().lowercase().ifBlank { "auto" })
+        val clampedPace = voicePace.coerceIn(0.80f, 1.25f)
+        if (kotlin.math.abs(clampedPace - 1.0f) >= 0.02f) {
+            payload.put("voice_pace", clampedPace.toDouble())
+        }
+        if (voiceExpressiveness != null) {
+            payload.put("voice_expressiveness", voiceExpressiveness.coerceIn(0f, 1f).toDouble())
+        }
+        if (!referenceWavSha.isNullOrBlank()) {
+            val refFile = casStore.fileForSha(referenceWavSha, "wav")
+            if (refFile != null && refFile.isFile && refFile.length() > 44L) {
+                payload.put("reference_wav_base64", Base64.getEncoder().encodeToString(refFile.readBytes()))
+            }
+        }
 
         val json = runRigTask(baseUrl, "/v1/core/tts", payload, "TTS synthesis", task)
         val ttsId = json.optNullableString("tts_id")
@@ -876,6 +909,35 @@ class DirectMacRigGateway(
             url = resolveAbsoluteUrl(baseUrl, url),
             prompt = json.optString("prompt", prompt)
         )
+    }
+
+    override suspend fun perturbPortrait(
+        rigBaseUrl: String,
+        prompt: String,
+        aspect: String,
+        photoSha: String?,
+        task: RigTaskHandle?
+    ): CasStoredAsset = withContext(Dispatchers.IO) {
+        val baseUrl = normalizeMacRigBaseUrl(rigBaseUrl)
+        val payload = JSONObject()
+            .put("prompt", prompt.trim())
+            .put("aspect", aspect.trim().ifBlank { "9:16" })
+        if (!photoSha.isNullOrBlank()) {
+            val f = casStore.fileForSha(photoSha, "jpg")
+            if (f != null && f.isFile && f.length() > 0L) {
+                payload.put("photo_jpeg_base64", Base64.getEncoder().encodeToString(f.readBytes()))
+            }
+        }
+        val json = runRigTask(
+            baseUrl,
+            "/v1/studio/perturb-portrait",
+            payload,
+            "Portrait perturbation",
+            task
+        )
+        val url = json.optNullableString("url")
+            ?: throw IllegalStateException("Server /v1/studio/perturb-portrait missing url.")
+        downloadRemoteAssetToCas(resolveAbsoluteUrl(baseUrl, url), "jpg")
     }
 
     override suspend fun generateBrollPreview(

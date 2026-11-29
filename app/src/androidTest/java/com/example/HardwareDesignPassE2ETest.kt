@@ -38,7 +38,11 @@ class HardwareDesignPassE2ETest {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AircheckApplication
         val profileStore = app.container.profileStore
 
-        runBlocking { profileStore.setHardwareTheme(HardwareTheme.LIGHT) }
+        runBlocking {
+            profileStore.setHardwareTheme(HardwareTheme.LIGHT)
+            profileStore.setVoicePace(1.0f)
+            profileStore.setVoiceExpressiveness(0.35f)
+        }
         composeRule.waitForIdle()
 
         // 1. Spark: K.O. II tone pad + OP-1 4-key Recorder row (HOLD | Play | Stop | Type Alt B).
@@ -65,6 +69,20 @@ class HardwareDesignPassE2ETest {
             composeRule.onAllNodesWithTag("system_deck_lazy_list").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("settings_photo_bank").assertIsDisplayed()
+
+        // Verify Voice Model Tuning (Pace + Expressiveness faders persist end-to-end).
+        composeRule.onNodeWithTag("system_deck_lazy_list")
+            .performScrollToNode(hasTestTag("voice_tuning_panel"))
+        composeRule.onNodeWithTag("voice_scrub_pace_inc").performClick()
+        composeRule.onNodeWithTag("voice_scrub_expr_inc").performClick()
+        composeRule.waitUntil(5_000L) {
+            val cur = runBlocking { profileStore.current() }
+            kotlin.math.abs(cur.voicePace - 1.05f) < 0.01f &&
+                kotlin.math.abs(cur.voiceExpressiveness - 0.40f) < 0.01f
+        }
+        composeRule.onNodeWithTag("voice_scrub_pace_dec").performClick()
+        composeRule.onNodeWithTag("voice_scrub_expr_dec").performClick()
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("system_deck_lazy_list")
             .performScrollToNode(hasTestTag("hardware_theme_card"))
@@ -94,12 +112,27 @@ class HardwareDesignPassE2ETest {
             runBlocking { profileStore.current().hardwareTheme == HardwareTheme.LIGHT }
         }
 
-        // 3. Close Settings -> 02 CUT -> verify maximized monitor, knurled grip & white OP-1 transport keys -> Backdrop.
+        // 3. Close Settings -> 02 PICTURE -> verify live portrait frame, perturb field, & faders -> 03 CUT -> Overlays.
         composeRule.onNodeWithTag("close_system_deck_button").performClick()
         composeRule.waitUntil(5_000L) {
             composeRule.onAllNodesWithTag("cs_crumb_2").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("cs_crumb_2").performClick()
+        composeRule.waitUntil(5_000L) {
+            composeRule.onAllNodesWithTag("cs_backdrop_root").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("cs_backdrop_preview").assertIsDisplayed()
+        composeRule.onNodeWithTag("cs_picture_photo_bank").assertIsDisplayed()
+        composeRule.onNodeWithTag("cs_perturb_prompt").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("cs_scrub_ev").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("cs_scrub_ev_inc").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cs_scrub_ev_dec").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cs_look_grain").performScrollTo().assertIsDisplayed()
+
+        // 4. Advance to 03 CUT -> verify maximized monitor, knurled grip & white OP-1 transport keys -> Overlays.
+        composeRule.onNodeWithTag("cs_crumb_3").performClick()
         composeRule.waitUntil(5_000L) {
             composeRule.onAllNodesWithTag("cs_cut_monitor").fetchSemanticsNodes().isNotEmpty()
         }
@@ -112,17 +145,7 @@ class HardwareDesignPassE2ETest {
 
         composeRule.onNodeWithTag("cs_cut_look").performClick()
         composeRule.waitUntil(5_000L) {
-            composeRule.onAllNodesWithTag("cs_newsroom_backdrop").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithTag("cs_newsroom_root").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("cs_newsroom_backdrop").performClick()
-        composeRule.waitUntil(5_000L) {
-            composeRule.onAllNodesWithTag("cs_backdrop_root").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithTag("cs_scrub_ev").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("cs_scrub_ev_inc").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("cs_scrub_ev_dec").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("cs_look_grain").performScrollTo().assertIsDisplayed()
     }
 }

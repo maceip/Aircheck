@@ -214,7 +214,7 @@ fun CutScreen(
             val leds = com.example.ui.pipelineLedStateFor(state)
 
             StudioTopBar(
-                activeStage = 2,
+                activeStage = 3,
                 onNavigate = onNavigate
             ) {
                 if (unsynced.isNotEmpty()) {
@@ -307,6 +307,7 @@ fun CutScreen(
                     isPlaying = isPlaying,
                     isBusy = isCutBusy,
                     busyLabel = busyLabel,
+                    busyFraction = busyFraction,
                     positionMs = playheadMs,
                     durationMs = timelineTotalMs.takeIf { it > 0L } ?: durationMs,
                     aspect = opts.aspect,
@@ -602,6 +603,7 @@ private fun VideoMonitorPanel(
     isPlaying: Boolean,
     isBusy: Boolean,
     busyLabel: String,
+    busyFraction: Float?,
     positionMs: Long,
     durationMs: Long,
     aspect: String,
@@ -680,15 +682,27 @@ private fun VideoMonitorPanel(
                             }
                     )
                 }
-                Text(
-                    text = if (isBusy) busyLabel else "Tap render video below",
-                    style = AcType.BodySmall.copy(color = if (isBusy) AcTokens.OpOrange else AcTokens.OpGrey),
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                if (!isBusy) {
+                    Text(
+                        text = "Tap render video below",
+                        style = AcType.BodySmall.copy(color = AcTokens.OpGrey),
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .testTag("cs_cut_monitor_placeholder")
+                    )
+                }
+            }
+
+            if (isBusy) {
+                StudioReelLoader(
+                    label = busyLabel,
+                    progressFraction = busyFraction,
                     modifier = Modifier
-                        .padding(horizontal = 12.dp)
-                        .testTag("cs_cut_monitor_placeholder")
+                        .padding(horizontal = 16.dp)
+                        .testTag("cs_cut_monitor_loader")
                 )
             }
 

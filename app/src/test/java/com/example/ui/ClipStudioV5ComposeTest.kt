@@ -376,12 +376,19 @@ class ClipStudioV5ComposeTest {
             !draftVm.uiState.value.isBusy && draftVm.uiState.value.document.arcBeats.size == 4
         }
 
-        // Streamlined 2-step flow: tap "make the video" directly on 01 SPARK -> maps beats & shotPlan into 02 CUT!
+        // 3-step creator progression: 01 SPARK ("next: picture") -> 02 PICTURE (preview & perturb) -> 03 CUT!
         onNodeWithTag("cs_create_video").performClick()
         waitUntil(timeoutMillis = 8_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
-            onAllNodesWithTag("cs_cut_root").fetchSemanticsNodes().isNotEmpty() &&
+            onAllNodesWithTag("cs_backdrop_root").fetchSemanticsNodes().isNotEmpty() &&
                 studioVm.uiState.value.corePipelineSession.clauses.isNotEmpty()
+        }
+        onNodeWithTag("cs_backdrop_preview").assertIsDisplayed()
+        onNodeWithTag("cs_perturb_prompt").assertExists()
+        onNodeWithTag("cs_crumb_3").performClick()
+        waitUntil(timeoutMillis = 8_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            onAllNodesWithTag("cs_cut_root").fetchSemanticsNodes().isNotEmpty()
         }
 
         val cutClauses = studioVm.uiState.value.corePipelineSession.clauses
@@ -740,6 +747,12 @@ class ClipStudioV5ComposeTest {
 
         onNodeWithTag("cs_create_video").performClick()
         waitUntil(timeoutMillis = 8_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            activeScreen == ClipStudioScreen.BACKDROP &&
+                onAllNodesWithTag("cs_backdrop_root").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithTag("cs_crumb_3").performClick()
+        waitUntil(timeoutMillis = 5_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             activeScreen == ClipStudioScreen.CUT &&
                 onAllNodesWithTag("cs_cut_root").fetchSemanticsNodes().isNotEmpty()

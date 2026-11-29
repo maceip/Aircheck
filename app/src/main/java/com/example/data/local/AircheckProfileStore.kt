@@ -89,7 +89,10 @@ data class AircheckProfileProto(
     @ProtoNumber(42) val hardwareTheme: String = HardwareTheme.LIGHT.wireValue,
     @ProtoNumber(43) val savedAvatarPhotoShas: List<String> = emptyList(),
     @ProtoNumber(44) val disabledVideoBackends: List<String> = emptyList(),
-    @ProtoNumber(45) val disabledVoiceBackends: List<String> = emptyList()
+    @ProtoNumber(45) val disabledVoiceBackends: List<String> = emptyList(),
+    @ProtoNumber(46) val voicePace: Float = 1.0f,
+    @ProtoNumber(47) val voiceExpressiveness: Float = 0.35f,
+    @ProtoNumber(48) val customVoiceRefSha: String = ""
 )
 
 data class StudioSettings(
@@ -115,6 +118,9 @@ data class StudioSettings(
     val savedAvatarPhotoShas: List<String> = emptyList(),
     val disabledVideoBackends: Set<String> = emptySet(),
     val disabledVoiceBackends: Set<String> = emptySet(),
+    val voicePace: Float = 1.0f,
+    val voiceExpressiveness: Float = 0.35f,
+    val customVoiceRefSha: String = "",
     val llmRouting: LlmRoutingSettings = LlmRoutingSettings()
 )
 
@@ -292,6 +298,20 @@ class AircheckProfileStore(
         }
     }
 
+    suspend fun setVoicePace(pace: Float) {
+        val clamped = (Math.round(pace.coerceIn(0.80f, 1.25f) * 20f) / 20f)
+        dataStore.updateData { it.copy(voicePace = clamped) }
+    }
+
+    suspend fun setVoiceExpressiveness(expressiveness: Float) {
+        val clamped = (Math.round(expressiveness.coerceIn(0f, 1f) * 20f) / 20f)
+        dataStore.updateData { it.copy(voiceExpressiveness = clamped) }
+    }
+
+    suspend fun setCustomVoiceRefSha(wavSha: String) {
+        dataStore.updateData { it.copy(customVoiceRefSha = wavSha.trim()) }
+    }
+
     suspend fun setLlmStageConfig(
         stage: LlmStage,
         provider: LlmProviderChoice,
@@ -388,6 +408,9 @@ class AircheckProfileStore(
         savedAvatarPhotoShas = savedAvatarPhotoShas.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
         disabledVideoBackends = disabledVideoBackends.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet(),
         disabledVoiceBackends = disabledVoiceBackends.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet(),
+        voicePace = if (voicePace in 0.75f..1.35f) voicePace else 1.0f,
+        voiceExpressiveness = voiceExpressiveness.coerceIn(0f, 1f),
+        customVoiceRefSha = customVoiceRefSha.trim(),
         llmRouting = LlmRoutingSettings(
             drafting = LlmStageConfig(
                 provider = LlmProviderChoice.fromRaw(draftingLlmProvider),

@@ -17,6 +17,7 @@ Everything here produces a real effect in the composed MP4:
 from __future__ import annotations
 
 import base64
+import io
 import json
 import logging
 import os
@@ -768,6 +769,169 @@ def generate_backdrop_plate(
     return {
         "plate_id": plate_id,
         "url": f"/v1/plates/{plate_id}.png",
+        "width": width,
+        "height": height,
+        "prompt": clean_prompt,
+    }
+
+
+def _edit_portrait_via_openai(
+    source_img: Path,
+    prompt: str,
+    work: Path,
+    *,
+    base_url: str | None = None,
+) -> Path:
+    """Edits ``source_img`` via OpenAI `/v1/images/edits` (`gpt-image-1`) when Bailian `bl` is unavailable/429."""
+    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("OPENAI_API_KEY is not set.")
+    endpoint = (base_url or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
+    boundary = f"----AircheckPortraitBoundary{uuid.uuid4().hex}"
+    img_bytes = source_img.read_bytes()
+    parts: list[bytes] = []
+    for k, v in (("model", "gpt-image-1"), ("prompt", prompt), ("n", "1"), ("size", "1024x1536")):
+        parts.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode("utf-8")
+        )
+    parts.append(
+        (
+            f"--{boundary}\r\n"
+            f"Content-Disposition: form-data; name=\"image\"; filename=\"portrait.jpg\"\r\n"
+            f"Content-Type: image/jpeg\r\n\r\n"
+        ).encode("utf-8")
+        + img_bytes
+        + b"\r\n"
+    )
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    body = b"".join(parts)
+    req = urllib.request.Request(
+        f"{endpoint}/images/edits",
+        data=body,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=180) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+    items = payload.get("data") if isinstance(payload, dict) else None
+    first = items[0] if isinstance(items, list) and items else {}
+    b64 = first.get("b64_json") if isinstance(first, dict) else None
+    if not isinstance(b64, str) or not b64.strip():
+        raise RuntimeError("OpenAI images/edits returned no b64_json image payload.")
+    out_file = work / "portrait_openai.png"
+    out_file.write_bytes(base64.b64decode(b64))
+    return out_file
+
+
+def perturb_portrait_image(
+    *,
+    source_image_bytes: bytes,
+    prompt: str,
+    aspect: str,
+    renders_dir: Path,
+    bl_bin: Path,
+    runner: Any = None,
+    openai_base_url: str | None = None,
+    quota_state_path: Path | None = None,
+) -> dict[str, Any]:
+    """Perturbs an existing presenter portrait (outfit, setting, window, lighting) while preserving identity."""
+    clean_prompt = " ".join(str(prompt or "").split())
+    if not clean_prompt:
+        raise ValueError("prompt must be a non-empty string")
+    if len(clean_prompt) > 600:
+        raise ValueError("prompt must be at most 600 characters")
+    if not source_image_bytes:
+        raise ValueError("source_image_bytes must be non-empty")
+
+    from PIL import Image, ImageOps
+
+    renders_dir.mkdir(parents=True, exist_ok=True)
+    portrait_id = f"portrait_{uuid.uuid4().hex[:12]}"
+    work = renders_dir / f".{portrait_id}_work"
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        src_jpg = work / "source_portrait.jpg"
+        with Image.open(io.BytesIO(source_image_bytes)) as src_im:
+            ImageOps.exif_transpose(src_im).convert("RGB").save(src_jpg, format="JPEG", quality=95)
+
+        full_prompt = (
+            f"{clean_prompt}. Keep the exact same person, facial features, and camera framing for a talking-head video; "
+            "photorealistic studio portrait, natural skin texture, no text or watermarks."
+        )
+        if runner is not None:
+            runner(src_jpg, full_prompt, aspect, work)
+        else:
+            bl_error: str | None = None
+            has_openai = bool(os.environ.get("OPENAI_API_KEY", "").strip())
+            quota_block = active_bailian_quota_block(state_path=quota_state_path)
+            if quota_block is not None and has_openai:
+                bl_error = str(quota_block.get("detail") or "Bailian quota exhausted (HTTP 429)")
+            else:
+                resolved = bl_bin if bl_bin.is_file() else Path(shutil.which("bl") or "")
+                if resolved.is_file():
+                    proc = subprocess.run(
+                        [
+                            str(resolved),
+                            "image",
+                            "edit",
+                            "--image",
+                            str(src_jpg),
+                            "--prompt",
+                            full_prompt,
+                            "--watermark",
+                            "false",
+                            "--out-dir",
+                            str(work),
+                            "--out-prefix",
+                            "edited",
+                            "--output",
+                            "json",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=240,
+                    )
+                    if proc.returncode != 0:
+                        raw_err = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()
+                        record_bailian_quota_exhausted(raw_err, state_path=quota_state_path)
+                        tail = raw_err.splitlines()[-3:]
+                        bl_error = "bl image edit failed: " + " | ".join(tail)
+                    else:
+                        clear_bailian_quota_state(state_path=quota_state_path)
+                else:
+                    bl_error = "Bailian CLI `bl` is not available on this Mac rig."
+
+            if bl_error is not None:
+                if has_openai:
+                    try:
+                        _edit_portrait_via_openai(src_jpg, full_prompt, work, base_url=openai_base_url)
+                    except Exception as exc:
+                        raise RuntimeError(f"{bl_error}; OpenAI portrait edit failed: {exc}") from exc
+                else:
+                    raise RuntimeError(bl_error)
+
+        produced = sorted(
+            p
+            for p in work.iterdir()
+            if p.name != "source_portrait.jpg" and p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")
+        )
+        if not produced:
+            raise RuntimeError("Portrait perturbation produced no edited image file.")
+        target = renders_dir / f"{portrait_id}.jpg"
+        with Image.open(produced[0]) as out_im:
+            rgb = ImageOps.exif_transpose(out_im).convert("RGB")
+            rgb.save(target, format="JPEG", quality=94, subsampling=0)
+            width, height = rgb.size
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    return {
+        "portrait_id": portrait_id,
+        "url": f"/v1/renders/{portrait_id}.jpg",
         "width": width,
         "height": height,
         "prompt": clean_prompt,

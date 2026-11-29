@@ -104,6 +104,10 @@ data class StudioUiState(
     val coreVoiceoverRmsLevel: Float = 0f,
     val newsroomLooks: List<NewsroomLook> = emptyList(),
     val isGeneratingBackdrop: Boolean = false,
+    val isPerturbingPortrait: Boolean = false,
+    val perturbStatusLabel: String? = null,
+    val isAuditioningVoice: Boolean = false,
+    val isRecordingCustomVoiceRef: Boolean = false,
     val isGeneratingOverlaySet: Boolean = false,
     val isDetectingSilence: Boolean = false,
     val generatingBrollClauseIndices: Set<Int> = emptySet(),
@@ -2667,6 +2671,180 @@ class StudioViewModel internal constructor(
             null
         } finally {
             runCatching { retriever.release() }
+        }
+    }
+
+    /**
+     * Perturbs the active portrait photo (outfit, setting, window, lighting) on the Mac Studio rig
+     * (`POST /v1/studio/perturb-portrait`), saves the new JPEG into CAS + savedAvatarPhotoShas,
+     * and makes it the active portrait across all providers.
+     */
+    fun perturbActivePortrait(prompt: String) {
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Describe how to change the outfit, setting, or lighting.") }
+            return
+        }
+        if (_uiState.value.isPerturbingPortrait) return
+        _uiState.update {
+            it.copy(
+                isPerturbingPortrait = true,
+                perturbStatusLabel = "Perturbing portrait…",
+                errorMessage = null
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val st = _uiState.value
+                val health = macRigGateway.resolveAndCheckHealth(st.settings.tailscaleRigUrl)
+                var srcSha = (st.activeProject.stageConfig.photoSha ?: st.settings.persona.defaultPhotoSha)
+                    .takeIf { !it.isNullOrBlank() }
+                if (srcSha == null && st.settings.heygenLookId.isNotBlank()) {
+                    val lookUrl = st.studioRigOptions?.heygenLooks
+                        ?.firstOrNull { it.id == st.settings.heygenLookId }
+                        ?.previewImageUrl?.trim().orEmpty()
+                    if (lookUrl.startsWith("http://") || lookUrl.startsWith("https://")) {
+                        srcSha = runCatching {
+                            val conn = java.net.URL(lookUrl).openConnection() as java.net.HttpURLConnection
+                            conn.connectTimeout = 5_000
+                            conn.readTimeout = 8_000
+                            val bytes = conn.inputStream.use { it.readBytes() }
+                            if (bytes.isNotEmpty()) casStore.putBytes(bytes, "jpg").sha256 else null
+                        }.getOrNull()
+                    }
+                }
+                val aspect = st.corePipelineSession.renderOptions.aspect.ifBlank { "9:16" }
+                val stored = macRigGateway.perturbPortrait(
+                    rigBaseUrl = health.resolvedUrl,
+                    prompt = cleanPrompt,
+                    aspect = aspect,
+                    photoSha = srcSha
+                )
+                profileStore.setDefaultPhotoSha(stored.sha256)
+                profileStore.setHeygenLookId("")
+                val curProj = _uiState.value.activeProject
+                val updatedProj = curProj.copy(stageConfig = curProj.stageConfig.copy(photoSha = stored.sha256))
+                persistProject(updatedProj)
+                val nextSaved = (listOf(stored.sha256) + _uiState.value.settings.savedAvatarPhotoShas).distinct().take(12)
+                _uiState.update { cur ->
+                    cur.copy(
+                        isPerturbingPortrait = false,
+                        perturbStatusLabel = null,
+                        activeProject = updatedProj,
+                        settings = cur.settings.copy(
+                            heygenLookId = "",
+                            savedAvatarPhotoShas = nextSaved,
+                            persona = cur.settings.persona.copy(defaultPhotoSha = stored.sha256)
+                        ),
+                        toastMessage = "Portrait perturbed & selected"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isPerturbingPortrait = false,
+                        perturbStatusLabel = null,
+                        errorMessage = "Portrait edit failed: ${e.localizedMessage ?: "rig error"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun setVoicePace(pace: Float) {
+        val clamped = (Math.round(pace.coerceIn(0.80f, 1.25f) * 20f) / 20f)
+        _uiState.update { st -> st.copy(settings = st.settings.copy(voicePace = clamped)) }
+        viewModelScope.launch(Dispatchers.IO) { profileStore.setVoicePace(clamped) }
+    }
+
+    fun setVoiceExpressiveness(expressiveness: Float) {
+        val clamped = (Math.round(expressiveness.coerceIn(0f, 1f) * 20f) / 20f)
+        _uiState.update { st -> st.copy(settings = st.settings.copy(voiceExpressiveness = clamped)) }
+        viewModelScope.launch(Dispatchers.IO) { profileStore.setVoiceExpressiveness(clamped) }
+    }
+
+    fun startCustomVoiceRefRecording() {
+        if (_uiState.value.isRecordingCustomVoiceRef) return
+        _uiState.update { it.copy(isRecordingCustomVoiceRef = true, errorMessage = null) }
+        vadAudioEngine.startMomentaryClutch(
+            scope = viewModelScope,
+            onError = { err ->
+                _uiState.update { it.copy(isRecordingCustomVoiceRef = false, errorMessage = err) }
+            }
+        )
+    }
+
+    fun stopCustomVoiceRefRecording() {
+        if (!_uiState.value.isRecordingCustomVoiceRef) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val scratch = casStore.createTempScratchFile("voice_ref_", "wav")
+            val saved = vadAudioEngine.stopMomentaryClutch(scratch)
+            if (saved == null || !saved.exists() || saved.length() <= 44L) {
+                _uiState.update {
+                    it.copy(isRecordingCustomVoiceRef = false, errorMessage = "Hold and speak for a few seconds to capture a voice reference.")
+                }
+                return@launch
+            }
+            val stored = casStore.putFile(saved, "wav")
+            saved.delete()
+            profileStore.setCustomVoiceRefSha(stored.sha256)
+            _uiState.update { st ->
+                st.copy(
+                    isRecordingCustomVoiceRef = false,
+                    settings = st.settings.copy(customVoiceRefSha = stored.sha256),
+                    toastMessage = "Custom voice clone reference saved"
+                )
+            }
+        }
+    }
+
+    fun clearCustomVoiceRef() {
+        _uiState.update { st ->
+            st.copy(
+                settings = st.settings.copy(customVoiceRefSha = ""),
+                toastMessage = "Reset to studio voice reference"
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) { profileStore.setCustomVoiceRefSha("") }
+    }
+
+    fun auditionVoiceModel() {
+        if (_uiState.value.isAuditioningVoice) return
+        _uiState.update { it.copy(isAuditioningVoice = true, errorMessage = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val st = _uiState.value
+                val health = macRigGateway.resolveAndCheckHealth(st.settings.tailscaleRigUrl)
+                val sampleLine = st.corePipelineSession.clauses
+                    .firstOrNull { it.spokenText.isNotBlank() }
+                    ?.spokenText
+                    ?.take(140)
+                    ?: "Aircheck voice studio check. Testing pace, tone, and clarity before rendering."
+                val res = macRigGateway.synthesizeCoreStoryTts(
+                    rigBaseUrl = health.resolvedUrl,
+                    projectId = "voice_audition",
+                    clauses = listOf(CoreStoryClause(id = "audition_0", index = 0, spokenText = sampleLine)),
+                    task = null,
+                    voiceBackend = st.settings.rigVoiceBackend.ifBlank { "auto" },
+                    voicePace = st.settings.voicePace,
+                    voiceExpressiveness = st.settings.voiceExpressiveness,
+                    referenceWavSha = st.settings.customVoiceRefSha.takeIf { it.isNotBlank() }
+                )
+                val stored = macRigGateway.downloadAudioWavToCas(res.audioUrl)
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    playerController.prepareUri(Uri.fromFile(stored.file), autoPlay = true)
+                }
+                _uiState.update {
+                    it.copy(isAuditioningVoice = false, toastMessage = "Playing voice preview")
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isAuditioningVoice = false,
+                        errorMessage = "Voice preview failed: ${e.localizedMessage ?: "rig offline"}"
+                    )
+                }
+            }
         }
     }
 

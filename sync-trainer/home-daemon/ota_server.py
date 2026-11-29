@@ -79,6 +79,7 @@ from studio_cut import (
     generate_broll_images,
     parse_broll_segments,
     parse_edit_ranges,
+    perturb_portrait_image,
     plate_path as studio_plate_path,
     save_broll_media_bytes,
     _probe_video_dims,
@@ -187,7 +188,12 @@ MAX_RENDER_BODY_BYTES = 64 * 1024 * 1024  # 64 MiB (WAV + JPEG base64 uploads)
 DEFAULT_AVATAR_PATH = Path("/Users/mac/Downloads/clone/images/avatar_ref.jpg")
 DEFAULT_VENV_PYTHON = Path("/Users/mac/.venv/bin/python")
 DEFAULT_BL_BIN = Path("/Users/mac/.local/bin/bl")
-ASYNC_TASK_ROUTES = frozenset({"/v1/core/tts", "/v1/core/chop-broll", "/v1/newsroom/backdrop"})
+ASYNC_TASK_ROUTES = frozenset({
+    "/v1/core/tts",
+    "/v1/core/chop-broll",
+    "/v1/newsroom/backdrop",
+    "/v1/studio/perturb-portrait",
+})
 VALID_VOICE_SOURCES = frozenset({"ENROLLED_VOICE_CLONE", "MIC_VOICEOVER"})
 VALID_RESOLUTIONS = frozenset({"480P", "720P", "1080P"})
 VALID_RATIOS = frozenset({"9:16", "16:9", "1:1"})
@@ -953,6 +959,7 @@ def _build_lambda_voice_synthesizer_fn(
     *,
     backend: str = "chatterbox",
     strict_required: bool = False,
+    expressiveness: float | None = None,
 ) -> Callable[..., list[Any]] | None:
     """Return a `render_broadcast_studio` synthesizer_fn backed by the warm Lambda GPU-1 voice server.
 
@@ -995,7 +1002,11 @@ def _build_lambda_voice_synthesizer_fn(
         for idx in range(max(1, int(count))):
             call_counter[0] += 1
             seed = 42 + base_nonce + clause_idx * 100 + call_counter[0] * 17 + idx
-            exaggeration = round(0.28 + 0.03 * ((call_counter[0] - 1) % 3), 2)
+            exaggeration = (
+                round(0.10 + 0.70 * float(expressiveness), 2)
+                if expressiveness is not None
+                else round(0.28 + 0.03 * ((call_counter[0] - 1) % 3), 2)
+            )
             body = {
                 "text": str(clause.raw_text),
                 "ref_text": STUDIO_REF_10S_TEXT,
@@ -2138,6 +2149,8 @@ class RenderJobManager:
         takes_per_clause: int = 4,
         voice_backend: str = "auto",
         heygen_voice_id: str | None = None,
+        voice_expressiveness: float | None = None,
+        custom_ref_wav: Path | None = None,
     ) -> dict[str, Any]:
         with self._tts_lock:
             if self._tts_studio_runner is not None:
@@ -2176,7 +2189,14 @@ class RenderJobManager:
                     raise RuntimeError(
                         "chatterbox_local voice_backend requested without configured chatterbox block in --media-config; no cloud fallback attempted."
                     )
-                local_synth = ChatterboxSynthesizer(self.media_config.chatterbox or {}, self.python_bin)
+                cb_cfg = dict(self.media_config.chatterbox or {})
+                if voice_expressiveness is not None:
+                    cb_cfg["exaggeration"] = round(float(voice_expressiveness), 3)
+                    cb_cfg["temperature"] = round(0.45 + 0.50 * float(voice_expressiveness), 3)
+                if custom_ref_wav is not None and custom_ref_wav.is_file():
+                    cb_cfg["override_reference_audio"] = str(custom_ref_wav.resolve())
+                    strict_gates = False
+                local_synth = ChatterboxSynthesizer(cb_cfg, self.python_bin)
             else:
                 voice_endpoint = os.environ.get("AIRCHECK_VOICE_ENDPOINT", "http://127.0.0.1:8452").strip()
                 if norm_backend == "s2pro_v002":
@@ -2187,13 +2207,18 @@ class RenderJobManager:
                         voice_endpoint,
                         backend=norm_backend,
                         strict_required=True,
+                        expressiveness=voice_expressiveness,
                     )
                 elif norm_backend == "heygen_voice":
                     external_synth_fn = _build_heygen_voice_synthesizer_fn(heygen_voice_id)
                     strict_gates = False
                 else:
                     external_synth_fn = (
-                        _build_lambda_voice_synthesizer_fn(voice_endpoint, backend="chatterbox")
+                        _build_lambda_voice_synthesizer_fn(
+                            voice_endpoint,
+                            backend="chatterbox",
+                            expressiveness=voice_expressiveness,
+                        )
                         if voice_endpoint
                         else None
                     )
@@ -2678,6 +2703,47 @@ class RenderJobManager:
         source_wav: Path
         voice_engine_used: str | None = None
 
+        raw_pace = payload.get("voice_pace")
+        voice_pace = 1.0
+        if raw_pace is not None:
+            try:
+                voice_pace = float(raw_pace)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("voice_pace must be numeric") from exc
+            if not 0.75 <= voice_pace <= 1.35:
+                raise ValueError("voice_pace must be between 0.75 and 1.35")
+
+        raw_expr = payload.get("voice_expressiveness")
+        voice_expressiveness: float | None = None
+        if raw_expr is not None:
+            try:
+                voice_expressiveness = float(raw_expr)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("voice_expressiveness must be numeric") from exc
+            if not 0.0 <= voice_expressiveness <= 1.0:
+                raise ValueError("voice_expressiveness must be between 0.0 and 1.0")
+
+        custom_ref_wav: Path | None = None
+        raw_ref_b64 = payload.get("reference_wav_base64")
+        if raw_ref_b64 is not None and str(raw_ref_b64).strip() != "":
+            ref_bytes = _decode_strict_base64(raw_ref_b64, "reference_wav_base64")
+            if len(ref_bytes) > 16 * 1024 * 1024:
+                raise ValueError("reference_wav_base64 exceeds 16 MiB limit")
+            raw_ref_file = work_dir / "custom_ref_input.wav"
+            norm_ref_file = work_dir / "custom_voice_ref.wav"
+            raw_ref_file.write_bytes(ref_bytes)
+            ffmpeg_bin = shutil.which("ffmpeg")
+            if ffmpeg_bin:
+                proc = subprocess.run(
+                    [ffmpeg_bin, "-y", "-v", "error", "-i", str(raw_ref_file), "-ac", "1", "-ar", "24000", str(norm_ref_file)],
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+                custom_ref_wav = norm_ref_file if (proc.returncode == 0 and norm_ref_file.is_file()) else raw_ref_file
+            else:
+                custom_ref_wav = raw_ref_file
+
         if self._tts_runner is not None:
             staged_wav = work_dir / f"{tts_id}.wav"
             with self._tts_lock:
@@ -2711,6 +2777,8 @@ class RenderJobManager:
                 assets=assets,
                 voice_backend=raw_voice_backend,
                 heygen_voice_id=heygen_voice_id,
+                voice_expressiveness=voice_expressiveness,
+                custom_ref_wav=custom_ref_wav,
             )
             voice_engine_used = str(studio_report.get("voice_engine") or "") or None
             master_wav_raw = studio_report.get("master_wav_path")
@@ -2724,7 +2792,7 @@ class RenderJobManager:
             _validate_strict_tts_metrics(
                 raw_metrics,
                 require_present=True,
-                allow_external_voice=(raw_voice_backend == "heygen_voice"),
+                allow_external_voice=(raw_voice_backend == "heygen_voice" or custom_ref_wav is not None),
             )
             assert isinstance(raw_metrics, Mapping)
             metrics = dict(raw_metrics)
@@ -2751,6 +2819,53 @@ class RenderJobManager:
 
             duration_ms, peaks = _measure_wav_duration_and_peaks(master_wav, num_bins=64)
             source_wav = master_wav
+
+        if abs(voice_pace - 1.0) >= 0.02:
+            ffmpeg_bin = shutil.which("ffmpeg")
+            if ffmpeg_bin:
+                paced_wav = work_dir / f"{tts_id}_paced.wav"
+                proc = subprocess.run(
+                    [
+                        ffmpeg_bin,
+                        "-y",
+                        "-v",
+                        "error",
+                        "-i",
+                        str(source_wav),
+                        "-filter:a",
+                        f"atempo={voice_pace:.3f}",
+                        str(paced_wav),
+                    ],
+                    capture_output=True,
+                    timeout=60,
+                    check=False,
+                )
+                if proc.returncode == 0 and paced_wav.is_file() and paced_wav.stat().st_size > 44:
+                    source_wav = paced_wav
+                    duration_ms, peaks = _measure_wav_duration_and_peaks(paced_wav, num_bins=64)
+                    inv = 1.0 / voice_pace
+                    scaled_words: list[dict[str, Any]] = []
+                    for w in words:
+                        wc = dict(w)
+                        if "start_ms" in wc:
+                            wc["start_ms"] = max(0, int(round(float(wc["start_ms"]) * inv)))
+                        if "end_ms" in wc:
+                            wc["end_ms"] = min(duration_ms, max(0, int(round(float(wc["end_ms"]) * inv))))
+                        scaled_words.append(wc)
+                    words = scaled_words
+                    scaled_clauses: list[dict[str, Any]] = []
+                    for idx_c, tc in enumerate(timed_clauses):
+                        cc = dict(tc)
+                        s_ms = max(0, int(round(float(cc.get("start_ms", 0)) * inv)))
+                        e_ms = (
+                            duration_ms
+                            if idx_c == len(timed_clauses) - 1
+                            else min(duration_ms, max(s_ms, int(round(float(cc.get("end_ms", duration_ms)) * inv))))
+                        )
+                        cc["start_ms"] = s_ms
+                        cc["end_ms"] = e_ms
+                        scaled_clauses.append(cc)
+                    timed_clauses = scaled_clauses
 
         align_filename = f"align_{tts_id}.json"
         align_payload = _build_alignment_payload(tts_id, duration_ms, words, timed_clauses)
@@ -3298,6 +3413,33 @@ class RenderJobManager:
             bl_bin=bl_bin,
             runner=self._plate_runner,
         )
+
+    def perturb_portrait(self, payload: dict[str, Any], *, bl_bin: Path = DEFAULT_BL_BIN) -> dict[str, Any]:
+        """Perturbs the active presenter portrait (outfit, setting, window, lighting) via `bl image edit`."""
+        if not isinstance(payload, dict):
+            raise ValueError("Portrait perturbation body must be a JSON object")
+        prompt = str(payload.get("prompt") or "").strip()
+        aspect = str(payload.get("aspect") or "9:16").strip() or "9:16"
+        raw_b64 = payload.get("photo_jpeg_base64")
+        source_bytes: bytes | None = None
+        if raw_b64 is not None and str(raw_b64).strip() != "":
+            source_bytes = _decode_strict_base64(raw_b64, "photo_jpeg_base64")
+        else:
+            if not self.default_avatar_path.is_file() or self.default_avatar_path.stat().st_size == 0:
+                raise ValueError("No source portrait supplied and default_avatar_path is unavailable.")
+            source_bytes = self.default_avatar_path.read_bytes()
+
+        _report_async_progress(0.25, "Perturbing portrait on Mac Studio…")
+        res = perturb_portrait_image(
+            source_image_bytes=source_bytes,
+            prompt=prompt,
+            aspect=aspect,
+            renders_dir=self.renders_dir,
+            bl_bin=bl_bin,
+            runner=getattr(self, "_portrait_runner", None),
+        )
+        _report_async_progress(0.95, "Portrait ready")
+        return res
 
     def generate_shot_preview(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Renders & caches a real 180x252 JPEG shot preview in ``renders_dir / shotprev_<sha16>.jpg``."""
@@ -5237,6 +5379,13 @@ class OtaRequestHandler(BaseHTTPRequestHandler):
                 error_code="backdrop_failed",
             )
             return
+        if parsed.path == "/v1/studio/perturb-portrait":
+            self._handle_post_render_json(
+                lambda body: self.server.render_manager.perturb_portrait(body),
+                error_code="perturb_portrait_failed",
+                max_bytes=24 * 1024 * 1024,
+            )
+            return
 
         self._send_json(
             HTTPStatus.NOT_FOUND,
@@ -5503,7 +5652,7 @@ class OtaRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_post_core_tts(self) -> None:
         text_body = self._read_post_utf8_body(
-            max_bytes=256 * 1024,
+            max_bytes=24 * 1024 * 1024,
             empty_detail="Empty /v1/core/tts payload",
         )
         if text_body is None:
@@ -5538,6 +5687,7 @@ class OtaRequestHandler(BaseHTTPRequestHandler):
             "/v1/core/tts": ("tts", rm.synthesize_story_tts),
             "/v1/core/chop-broll": ("chop", rm.chop_talking_head_into_broll),
             "/v1/newsroom/backdrop": ("backdrop", rm.generate_backdrop),
+            "/v1/studio/perturb-portrait": ("perturb", rm.perturb_portrait),
         }[path]
         text_body = self._read_post_utf8_body(max_bytes=rm.max_render_body_bytes, empty_detail="Empty request payload")
         if text_body is None:

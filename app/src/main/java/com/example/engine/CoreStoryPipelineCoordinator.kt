@@ -275,16 +275,17 @@ class CoreStoryPipelineCoordinator(
                 // voice isn't installed, the user gets a plain "Mac offline" message, not a raw stack error.
                 val health = rigHealth ?: runCatching { macRigGateway.resolveAndCheckHealth(rigBaseUrl) }.getOrNull()
                     ?: return@withContext Result.failure(MacStudioOfflineException())
-                val selectedVoiceBackend = runCatching { profileStore?.current()?.rigVoiceBackend }
-                    .getOrNull()
-                    ?.ifBlank { "auto" }
-                    ?: "auto"
+                val prof = runCatching { profileStore?.current() }.getOrNull()
+                val selectedVoiceBackend = prof?.rigVoiceBackend?.ifBlank { "auto" } ?: "auto"
                 val ttsRes = macRigGateway.synthesizeCoreStoryTts(
                     rigBaseUrl = health.resolvedUrl,
                     projectId = effectiveProjectId,
                     clauses = activeClauses,
                     task = task,
-                    voiceBackend = selectedVoiceBackend
+                    voiceBackend = selectedVoiceBackend,
+                    voicePace = prof?.voicePace ?: 1.0f,
+                    voiceExpressiveness = prof?.voiceExpressiveness,
+                    referenceWavSha = prof?.customVoiceRefSha?.takeIf { it.isNotBlank() }
                 )
                 val storedWav = macRigGateway.downloadAudioWavToCas(ttsRes.audioUrl)
                 val mergedClauses = activeClauses.mapIndexed { idx, existing ->

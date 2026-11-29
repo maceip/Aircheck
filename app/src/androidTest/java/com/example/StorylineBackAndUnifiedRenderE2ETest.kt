@@ -83,8 +83,8 @@ class StorylineBackAndUnifiedRenderE2ETest {
         )
         runBlocking { repo.saveCorePipelineSession(ttsOnlySession) }
 
-        // Navigate to 02 CUT via step header.
-        composeRule.onNodeWithTag("cs_crumb_2").performClick()
+        // Navigate to 03 CUT via step header (`01 SPARK · 02 PICTURE · 03 CUT`).
+        composeRule.onNodeWithTag("cs_crumb_3").performClick()
         composeRule.waitUntil(5_000L) {
             composeRule.onAllNodesWithTag("cs_cut_monitor").fetchSemanticsNodes().isNotEmpty()
         }

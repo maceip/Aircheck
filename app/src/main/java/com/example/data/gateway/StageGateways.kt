@@ -227,6 +227,26 @@ interface MacRigRenderGateway {
         voiceBackend: String = "auto"
     ): CoreTtsSynthesisResult
 
+    suspend fun synthesizeCoreStoryTts(
+        rigBaseUrl: String,
+        projectId: String,
+        clauses: List<CoreStoryClause>,
+        task: RigTaskHandle? = null,
+        voiceBackend: String = "auto",
+        voicePace: Float = 1.0f,
+        voiceExpressiveness: Float? = null,
+        referenceWavSha: String? = null
+    ): CoreTtsSynthesisResult = synthesizeCoreStoryTts(rigBaseUrl, projectId, clauses, task, voiceBackend)
+
+    /** `POST /v1/studio/perturb-portrait`: perturbs presenter portrait (outfit, desk, window, lighting) via `bl image edit`. */
+    suspend fun perturbPortrait(
+        rigBaseUrl: String,
+        prompt: String,
+        aspect: String,
+        photoSha: String?,
+        task: RigTaskHandle? = null
+    ): CasStoredAsset = throw UnsupportedOperationException("perturbPortrait not implemented")
+
     suspend fun chopTalkingHeadIntoBroll(
         rigBaseUrl: String,
         scriptId: String,

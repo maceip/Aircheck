@@ -895,7 +895,7 @@ private fun SparkOutlineContent(
                     )
                 }
             },
-            primaryLabel = if (directToVideo) "make the video" else "write the script",
+            primaryLabel = if (directToVideo) "next: picture" else "write the script",
             primaryIcon = Icons.AutoMirrored.Sharp.ArrowForward,
             primaryEnabled = beatsScriptText.isNotBlank() && !state.isBusy && state.rerollingBeatIndices.isEmpty(),
             primaryTag = if (directToVideo) "cs_create_video" else "cs_write_script",

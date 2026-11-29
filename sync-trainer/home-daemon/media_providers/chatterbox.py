@@ -91,13 +91,21 @@ def generate_local(config: dict[str, Any], text: str, count: int, output_dir: Pa
         if "t3_model" in params or accepts_var_kw:
             kwargs["t3_model"] = "v3"
     model = model_class.from_local(root, **kwargs)
-    model.prepare_conditionals(str(reference))
+    override_ref = config.get("override_reference_audio")
+    eff_reference = existing_absolute_file(override_ref, "override_reference_audio") if override_ref else reference
+    model.prepare_conditionals(str(eff_reference))
+    gen_params = inspect.signature(model.generate).parameters
+    gen_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in gen_params.values())
     output_dir.mkdir(parents=True, exist_ok=True)
     outputs = []
     for index in range(count):
         seed = int.from_bytes(os.urandom(4), "little")
         torch.manual_seed(seed)
-        generation = {"language_id": config.get("language_id", "en")} if variant == "multilingual_v3" else {}
+        generation: dict[str, Any] = {"language_id": config.get("language_id", "en")} if variant == "multilingual_v3" else {}
+        if config.get("exaggeration") is not None and ("exaggeration" in gen_params or gen_var_kw):
+            generation["exaggeration"] = float(config["exaggeration"])
+        if config.get("temperature") is not None and ("temperature" in gen_params or gen_var_kw):
+            generation["temperature"] = float(config["temperature"])
         with torch.inference_mode():
             waveform = model.generate(text, **generation).detach().float().cpu().numpy()
         pcm = np.asarray(waveform, dtype=np.float32).reshape(-1)

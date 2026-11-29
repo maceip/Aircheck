@@ -4,6 +4,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,15 +18,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.sharp.ArrowBack
+import androidx.compose.material.icons.automirrored.sharp.ArrowForward
 import androidx.compose.material.icons.automirrored.sharp.Undo
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.sharp.Add
-import androidx.compose.material.icons.sharp.PhotoCamera
+import androidx.compose.material.icons.sharp.Layers
+import androidx.compose.material.icons.sharp.Movie
+import androidx.compose.material.icons.sharp.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,12 +44,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.example.data.NewsroomLook
+import com.example.ui.RigConnectionStatus
 import com.example.ui.StudioUiState
 import com.example.ui.StudioViewModel
 import com.example.ui.design.AcDisplay
@@ -56,11 +74,10 @@ import com.example.ui.design.AcTxTogglePill
 import com.example.ui.design.AcType
 
 /**
- * Backdrop (studio mockup, approved 2026-11-28), reached from Newsroom's backdrop key; Back returns
- * to Newsroom. A set preview, then the look controls that used to be Newsroom's Look tab: room
- * prompt, accent, light, blur and exposure, grain / border, presenter photo, saved looks.
- * "generate set" makes the room plate on the rig. Every edit is saved to the look as you make it.
- * The mockup's window video, objects, outfit and motion rows have no backend yet and are not built.
+ * Stage `02 PICTURE` (also reachable from Newsroom's backdrop button):
+ * Lets the user see their live portrait + studio frame, pick a portrait tile, perturb the portrait
+ * (outfit, desk, window behind them, lighting) via `POST /v1/studio/perturb-portrait`, or generate
+ * a background room plate before advancing to `03 CUT` to render the full talking-head video.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -69,6 +86,12 @@ fun BackdropScreen(
     vm: StudioViewModel,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onNavigate: (Int) -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenNewsroom: () -> Unit = {},
+    onStartRenderToCut: () -> Unit = {},
+    onNewIdea: () -> Unit = {},
+    showBackKey: Boolean = false,
     renderGlobalOverlays: Boolean = true
 ) {
     val looks = state.newsroomLooks
@@ -76,19 +99,43 @@ fun BackdropScreen(
     val draftLook = look ?: NewsroomLook(name = "LOOK_01", isDefault = true)
     val update: (NewsroomLook) -> Unit = { updated ->
         if (look == null) {
-            // No saved look yet: create one, then apply the edit to it.
             val id = vm.createNewsroomLook(updated.name)
             vm.updateNewsroomLook(updated.copy(id = id, isDefault = true))
             vm.setDefaultNewsroomLook(id)
         } else {
             vm.updateNewsroomLook(updated)
-            // The look being edited is the one Newsroom and the next render use.
             if (!look.isDefault) vm.setDefaultNewsroomLook(look.id)
         }
+    }
+
+    LaunchedEffect(Unit) {
+        if (state.studioRigOptions == null && !state.isLoadingStudioOptions) {
+            vm.loadStudioRigOptions(false)
+        }
+    }
+
+    val settings = state.settings
+    val options = state.studioRigOptions
+    val activeCustomSha = (state.activeProject.stageConfig.photoSha ?: settings.persona.defaultPhotoSha)
+        .takeIf { !it.isNullOrBlank() }
+    val activeLookId = settings.heygenLookId.ifBlank {
+        if (activeCustomSha == null) options?.defaultHeygenLookId.orEmpty() else ""
+    }
+    val selectedHeygenPreviewUrl = remember(options, activeLookId) {
+        options?.heygenLooks?.firstOrNull { it.id == activeLookId }?.previewImageUrl?.takeIf { it.isNotBlank() }
     }
     val anchorPhotoFile = remember(state.activeProject.stageConfig.photoSha, state.settings.persona.defaultPhotoSha) {
         vm.resolveAnchorPhotoFile()
     }
+    val customFiles = remember(settings.savedAvatarPhotoShas, activeCustomSha) {
+        val allShas = (listOfNotNull(activeCustomSha) + settings.savedAvatarPhotoShas).distinct()
+        allShas.mapNotNull { sha ->
+            val f = vm.casStore.fileForSha(sha, "jpg")
+            if (f != null && f.isFile) sha to f else null
+        }
+    }
+
+    var perturbPrompt by rememberSaveable { mutableStateOf("") }
     var roomPrompt by rememberSaveable(draftLook.id) { mutableStateOf(draftLook.platePrompt) }
     LaunchedEffect(draftLook.id, draftLook.platePrompt) {
         if (roomPrompt.isBlank() && draftLook.platePrompt.isNotBlank()) roomPrompt = draftLook.platePrompt
@@ -97,6 +144,13 @@ fun BackdropScreen(
         if (uri != null) vm.importAnchorPhoto(uri)
     }
 
+    val isPictureBusy = state.isPerturbingPortrait || state.isGeneratingBackdrop
+    val pictureBusyLabel = when {
+        state.isPerturbingPortrait -> state.perturbStatusLabel ?: "perturbing portrait…"
+        else -> "generating room set…"
+    }
+    val hasScriptClauses = state.corePipelineSession.clauses.isNotEmpty()
+
     Box(
         modifier
             .fillMaxSize()
@@ -104,22 +158,27 @@ fun BackdropScreen(
             .testTag("cs_backdrop_root")
     ) {
         Column(Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(60.dp)
-                    .padding(start = 8.dp, end = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            StudioTopBar(
+                activeStage = 2,
+                onNavigate = onNavigate
             ) {
-                AcKey(
-                    icon = Icons.AutoMirrored.Sharp.ArrowBack,
-                    contentDescription = "Back to Newsroom",
-                    onClick = onBack,
-                    size = AcKeySize.Small,
-                    modifier = Modifier.testTag("cs_backdrop_back")
-                )
-                Text("Backdrop", style = AcType.Title, maxLines = 1, modifier = Modifier.weight(1f))
+                if (showBackKey) {
+                    AcKey(
+                        icon = Icons.AutoMirrored.Sharp.ArrowBack,
+                        contentDescription = "Back",
+                        onClick = onBack,
+                        size = AcKeySize.Small,
+                        modifier = Modifier.testTag("cs_backdrop_back")
+                    )
+                } else {
+                    AcKey(
+                        icon = Icons.Sharp.Add,
+                        contentDescription = "New idea",
+                        onClick = onNewIdea,
+                        size = AcKeySize.Small,
+                        modifier = Modifier.testTag("cs_picture_new_idea")
+                    )
+                }
                 AcKey(
                     icon = Icons.AutoMirrored.Sharp.Undo,
                     contentDescription = "Undo",
@@ -127,6 +186,19 @@ fun BackdropScreen(
                     onClick = vm::undoCoreEdit,
                     size = AcKeySize.Small,
                     modifier = Modifier.testTag("cs_backdrop_undo")
+                )
+                val rigDot = when (state.rigHealth.status) {
+                    RigConnectionStatus.ONLINE -> AcTokens.Ink
+                    RigConnectionStatus.ERROR -> AcTokens.Red
+                    else -> null
+                }
+                AcKey(
+                    icon = Icons.Sharp.Settings,
+                    contentDescription = "Settings",
+                    onClick = onOpenSettings,
+                    size = AcKeySize.Small,
+                    badgeColor = rigDot,
+                    modifier = Modifier.testTag("cs_picture_settings")
                 )
             }
 
@@ -143,41 +215,161 @@ fun BackdropScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(11.dp)
             ) {
+                // 1. Live Framed Portrait + Set Monitor
                 AcDisplay(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(300.dp)
+                        .height(310.dp)
                         .testTag("cs_backdrop_preview")
                 ) {
                     AspectFrame(state.corePipelineSession.renderOptions.aspect) {
-                        LookBackdropLayer(draftLook, anchorPhotoFile, Modifier.fillMaxSize())
+                        LookBackdropLayer(
+                            look = draftLook,
+                            anchorPhotoFile = anchorPhotoFile,
+                            fallbackPortraitUrl = selectedHeygenPreviewUrl,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                     Text(
-                        "SET PREVIEW",
+                        text = if (anchorPhotoFile != null) "PORTRAIT · CUSTOM" else "PORTRAIT · STUDIO",
                         style = AcType.Caption.copy(color = AcTokens.OpGrey),
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(10.dp)
                     )
+                    if (isPictureBusy) {
+                        StudioReelLoader(
+                            label = pictureBusyLabel,
+                            modifier = Modifier
+                                .padding(16.dp)
+                                .testTag("cs_picture_loader")
+                        )
+                    }
                 }
 
-                AcEngravedBracket("Room")
-                AcField(
-                    value = roomPrompt,
-                    onValueChange = { roomPrompt = it },
-                    placeholder = "Describe the room behind you…",
-                    maxLines = 3,
+                // 2. Pick Portrait Bank (same unified bank as Studio settings, right on Stage 02!)
+                AcEngravedBracket("Pick portrait")
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("cs_backdrop_prompt")
+                        .horizontalScroll(rememberScrollState())
+                        .testTag("cs_picture_photo_bank"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    customFiles.forEachIndexed { idx, (sha, file) ->
+                        val selected = settings.heygenLookId.isBlank() && activeCustomSha == sha
+                        PicturePortraitTile(
+                            label = if (idx == 0) "Active Photo" else "Photo ${idx + 1}",
+                            model = file,
+                            selected = selected,
+                            onClick = { vm.selectSavedCustomAvatarPhoto(sha) },
+                            modifier = Modifier.testTag("cs_pic_custom_$sha")
+                        )
+                    }
+                    options?.heygenLooks.orEmpty().forEach { lookOpt ->
+                        val selected = activeLookId == lookOpt.id && (settings.heygenLookId.isNotBlank() || activeCustomSha == null)
+                        PicturePortraitTile(
+                            label = lookOpt.name,
+                            model = lookOpt.previewImageUrl.ifBlank { null },
+                            selected = selected,
+                            onClick = { vm.setHeygenLookId(lookOpt.id) },
+                            modifier = Modifier.testTag("cs_pic_look_${lookOpt.id}")
+                        )
+                    }
+                    PictureAddTile(
+                        onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        modifier = Modifier.testTag("cs_choose_photo")
+                    )
+                    if (anchorPhotoFile != null) {
+                        AcKey(
+                            label = "reset",
+                            onClick = vm::clearAnchorPhoto,
+                            size = AcKeySize.Small,
+                            modifier = Modifier
+                                .align(Alignment.CenterVertically)
+                                .testTag("cs_reset_photo")
+                        )
+                    }
+                }
+
+                // 3. Perturb Portrait (fast ~6s AI image-edit pass before committing to 200s video render!)
+                AcEngravedBracket("Perturb portrait (outfit, desk, window, light)")
+                AcField(
+                    value = perturbPrompt,
+                    onValueChange = { perturbPrompt = it },
+                    placeholder = "e.g. Dark crewneck sweater, rainy Tokyo night window behind desk…",
+                    maxLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("cs_perturb_prompt")
                 )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "Studio blazer" to "Wearing a tailored charcoal studio blazer at a broadcast desk",
+                        "Black crewneck" to "Wearing a matte black crewneck in a minimal warm studio",
+                        "City night window" to "Nighttime skyline window with soft rain bokeh behind presenter",
+                        "Sunlit library" to "Warm sunlit architectural studio with bookshelves behind presenter"
+                    ).forEach { (chipLabel, chipPrompt) ->
+                        AcTxTogglePill(
+                            label = chipLabel,
+                            active = perturbPrompt == chipPrompt,
+                            onClick = { perturbPrompt = chipPrompt }
+                        )
+                    }
+                }
+                AcKey(
+                    onClick = { vm.perturbActivePortrait(perturbPrompt) },
+                    enabled = perturbPrompt.isNotBlank() && !isPictureBusy,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    size = AcKeySize.Regular,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("cs_perturb_button")
+                ) { tint ->
+                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = AcTokens.KoOrange, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (state.isPerturbingPortrait) "Perturbing portrait…" else "Perturb portrait",
+                        style = AcType.Label.copy(color = tint)
+                    )
+                }
+
+                // 4. Optional Separate Room Plate & Grade
+                AcEngravedBracket("Room backdrop & grade")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AcField(
+                        value = roomPrompt,
+                        onValueChange = { roomPrompt = it },
+                        placeholder = "Optional empty room plate behind you…",
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("cs_backdrop_prompt")
+                    )
+                    AcKey(
+                        label = "Generate set",
+                        enabled = roomPrompt.isNotBlank() && !isPictureBusy,
+                        onClick = {
+                            val lookId = look?.id ?: vm.createNewsroomLook(draftLook.name).also(vm::setDefaultNewsroomLook)
+                            vm.generateBackdropForLook(lookId, roomPrompt)
+                        },
+                        size = AcKeySize.Small,
+                        modifier = Modifier.testTag("cs_backdrop_generate")
+                    )
+                }
 
                 AcEngravedBracket("Accent")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Swatches show the overlay's real accent hex (rendered into the video), not UI colors.
                     listOf(
                         "crimson" to NewsroomLook.ACCENT_CRIMSON,
                         "amber" to NewsroomLook.ACCENT_AMBER,
@@ -258,33 +450,6 @@ fun BackdropScreen(
                     )
                 }
 
-                AcEngravedBracket("Presenter photo")
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AcDisplay(radius = 8.dp, contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp)) {
-                        if (anchorPhotoFile != null && anchorPhotoFile.isFile) {
-                            AsyncImage(model = anchorPhotoFile, contentDescription = "Presenter photo", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        } else {
-                            Icon(Icons.Sharp.PhotoCamera, contentDescription = null, tint = AcTokens.OpGrey, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    Text(
-                        if (anchorPhotoFile != null) "Custom phone photo" else "Default studio portrait",
-                        style = AcType.BodySmall.copy(color = AcTokens.Ink),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (anchorPhotoFile != null) {
-                        AcKey(label = "reset", onClick = vm::clearAnchorPhoto, size = AcKeySize.Small, modifier = Modifier.testTag("cs_reset_photo"))
-                    }
-                    AcKey(
-                        label = "choose photo",
-                        onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        size = AcKeySize.Small,
-                        modifier = Modifier.testTag("cs_choose_photo")
-                    )
-                }
-
                 SectionCaption("Saved looks")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     looks.forEach { item ->
@@ -315,15 +480,48 @@ fun BackdropScreen(
             }
 
             StudioDock(
-                primaryLabel = "generate set",
-                primaryIcon = Icons.Outlined.AutoAwesome,
-                primaryTag = "cs_backdrop_generate",
-                primaryEnabled = roomPrompt.isNotBlank() && !state.isGeneratingBackdrop,
-                isBusy = state.isGeneratingBackdrop,
-                busyLabel = "generating set…",
+                leading = {
+                    if (showBackKey) {
+                        AcOpTileGrid(modifier = Modifier.width(64.dp)) {
+                            AcOpTile(
+                                icon = Icons.AutoMirrored.Sharp.ArrowBack,
+                                contentDescription = "Back to Overlays",
+                                caption = "BACK",
+                                onClick = onBack,
+                                height = 50.dp,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    } else {
+                        AcOpTileGrid(modifier = Modifier.width(68.dp)) {
+                            AcOpTile(
+                                icon = Icons.Sharp.Layers,
+                                contentDescription = "Overlays",
+                                caption = "GFX",
+                                onClick = onOpenNewsroom,
+                                height = 50.dp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("cs_picture_overlays")
+                            )
+                        }
+                    }
+                },
+                primaryLabel = if (showBackKey) "use this set" else if (hasScriptClauses) "render video" else "next: cut & overlays",
+                primaryIcon = if (hasScriptClauses && !showBackKey) Icons.Sharp.Movie else Icons.AutoMirrored.Sharp.ArrowForward,
+                primaryTag = "cs_picture_render",
+                primaryEnabled = !isPictureBusy && !state.isCoreStageBusy,
+                isBusy = isPictureBusy || state.isCoreStageBusy,
+                busyLabel = if (isPictureBusy) pictureBusyLabel else (state.coreStageStatusLabel ?: "rendering video…"),
+                busyFraction = if (state.isCoreStageBusy) state.coreStageProgress.takeIf { it > 0f } else null,
                 onPrimaryClick = {
-                    val lookId = look?.id ?: vm.createNewsroomLook(draftLook.name).also(vm::setDefaultNewsroomLook)
-                    vm.generateBackdropForLook(lookId, roomPrompt)
+                    if (showBackKey) {
+                        onBack()
+                    } else if (hasScriptClauses) {
+                        onStartRenderToCut()
+                    } else {
+                        onNavigate(3)
+                    }
                 }
             )
         }
@@ -331,5 +529,89 @@ fun BackdropScreen(
         if (renderGlobalOverlays) {
             StudioToast(message = state.toastMessage, onDismiss = vm::dismissToast)
         }
+    }
+}
+
+@Composable
+private fun PicturePortraitTile(
+    label: String,
+    model: Any?,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(9.dp)
+    val bg = if (selected) AcTokens.KoOrange else AcTokens.Ui
+    val fg = if (selected) Color.White else AcTokens.Ink
+    val skirt = if (selected) AcTokens.KoOrangeSkirt else AcTokens.ChassisLo
+    Column(
+        modifier = modifier
+            .width(80.dp)
+            .dropShadow(shape, Shadow(radius = 4.dp, color = Color.Black.copy(alpha = if (AcTokens.isDark) 0.65f else 0.18f), offset = DpOffset(0.dp, 2.5.dp)))
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, skirt, shape)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        AcDisplay(
+            radius = 6.dp,
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(58.dp)
+        ) {
+            if (model != null) {
+                AsyncImage(
+                    model = model,
+                    contentDescription = label,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+        Text(
+            text = label,
+            style = AcType.Caption.copy(color = fg, fontWeight = FontWeight.SemiBold, fontSize = 9.sp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun PictureAddTile(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(9.dp)
+    Column(
+        modifier = modifier
+            .width(76.dp)
+            .clip(shape)
+            .background(AcTokens.Ui)
+            .border(1.dp, AcTokens.Hairline, shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        AcDisplay(
+            radius = 6.dp,
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(58.dp)
+        ) {
+            Icon(Icons.Sharp.Add, contentDescription = "Add portrait photo", tint = AcTokens.DisplayInk, modifier = Modifier.size(20.dp))
+        }
+        Text(
+            text = "ADD PHOTO",
+            style = AcType.Caption.copy(color = AcTokens.Ink, fontWeight = FontWeight.SemiBold, fontSize = 8.8.sp),
+            maxLines = 1
+        )
     }
 }

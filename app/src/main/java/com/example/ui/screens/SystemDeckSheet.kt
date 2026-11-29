@@ -1,9 +1,17 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.sharp.Mic
+import androidx.compose.material.icons.sharp.PlayArrow
+import androidx.compose.material.icons.sharp.Stop
+import com.example.ui.clipstudio.StudioTickRuler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -120,6 +128,12 @@ fun SystemDeckSheet(
     onSelectCustomAvatarPhoto: ((String) -> Unit)? = null,
     onToggleVideoBackendActive: ((String) -> Unit)? = null,
     onToggleVoiceBackendActive: ((String) -> Unit)? = null,
+    onSetVoicePace: ((Float) -> Unit)? = null,
+    onSetVoiceExpressiveness: ((Float) -> Unit)? = null,
+    onStartVoiceRefRecording: (() -> Unit)? = null,
+    onStopVoiceRefRecording: (() -> Unit)? = null,
+    onClearVoiceRef: (() -> Unit)? = null,
+    onAuditionVoice: (() -> Unit)? = null,
     onShowToast: ((String) -> Unit)? = null,
     onDismissToast: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -203,6 +217,12 @@ fun SystemDeckSheet(
                             onSelectCustomAvatarPhoto = onSelectCustomAvatarPhoto,
                             onToggleVideoBackendActive = onToggleVideoBackendActive,
                             onToggleVoiceBackendActive = onToggleVoiceBackendActive,
+                            onSetVoicePace = onSetVoicePace,
+                            onSetVoiceExpressiveness = onSetVoiceExpressiveness,
+                            onStartVoiceRefRecording = onStartVoiceRefRecording,
+                            onStopVoiceRefRecording = onStopVoiceRefRecording,
+                            onClearVoiceRef = onClearVoiceRef,
+                            onAuditionVoice = onAuditionVoice,
                             onUnavailableClick = { msg -> onShowToast?.invoke(msg) }
                         )
                     }
@@ -443,8 +463,15 @@ private fun IdentityAndProviderPoolsSection(
     onSelectCustomAvatarPhoto: ((String) -> Unit)?,
     onToggleVideoBackendActive: ((String) -> Unit)?,
     onToggleVoiceBackendActive: ((String) -> Unit)?,
+    onSetVoicePace: ((Float) -> Unit)?,
+    onSetVoiceExpressiveness: ((Float) -> Unit)?,
+    onStartVoiceRefRecording: (() -> Unit)?,
+    onStopVoiceRefRecording: (() -> Unit)?,
+    onClearVoiceRef: (() -> Unit)?,
+    onAuditionVoice: (() -> Unit)?,
     onUnavailableClick: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val settings = uiState.settings
     val options = uiState.studioRigOptions
     var motionDraft by remember(settings.heygenMotionPrompt) {
@@ -452,6 +479,9 @@ private fun IdentityAndProviderPoolsSection(
     }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onImportAvatarPhoto?.invoke(uri)
+    }
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) onStartVoiceRefRecording?.invoke()
     }
 
     LaunchedEffect(Unit) {
@@ -546,20 +576,11 @@ private fun IdentityAndProviderPoolsSection(
             }
         }
 
-        if (options == null) {
-            Text(
-                text = if (uiState.isLoadingStudioOptions) {
-                    "Syncing studio voices & active providers from Mac Studio…"
-                } else {
-                    "Connect to Mac Studio and tap Refresh to sync voices & providers."
-                },
-                style = AcType.BodySmall.copy(color = AcTokens.Ink2)
-            )
-        } else {
-            // =================================================================
-            // 02 · VOICE MODEL [x] [y] [z] (EP-133 K.O. II Mechanical Pad Bank)
-            // =================================================================
-            AcEngravedBracket("02 · Voice model")
+        // =================================================================
+        // 02 · VOICE MODEL [x] [y] [z] + DELIVERY & CLONE TUNING
+        // =================================================================
+        AcEngravedBracket("02 · Voice model")
+        if (options != null) {
             val voicePads = options.voiceBackends
             voicePads.chunked(3).forEachIndexed { rIdx, row ->
                 Row(
@@ -591,6 +612,117 @@ private fun IdentityAndProviderPoolsSection(
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
+        }
+
+        if (onSetVoicePace != null && onSetVoiceExpressiveness != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("voice_tuning_panel"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val paceNorm = ((settings.voicePace - 0.80f) / 0.45f).coerceIn(0f, 1f)
+                StudioTickRuler(
+                    label = "PACE",
+                    valueText = "${"%.2f".format(settings.voicePace)}×",
+                    normalizedValue = paceNorm,
+                    enabled = true,
+                    centerDetent = true,
+                    onStep = { delta -> onSetVoicePace((settings.voicePace + delta * 0.05f).coerceIn(0.80f, 1.25f)) },
+                    tag = "voice_scrub_pace"
+                )
+                val exprPercent = (settings.voiceExpressiveness * 100f).toInt().coerceIn(0, 100)
+                StudioTickRuler(
+                    label = "EXPRESSIVENESS",
+                    valueText = "$exprPercent%",
+                    normalizedValue = settings.voiceExpressiveness.coerceIn(0f, 1f),
+                    enabled = true,
+                    onStep = { delta -> onSetVoiceExpressiveness((settings.voiceExpressiveness + delta * 0.05f).coerceIn(0f, 1f)) },
+                    tag = "voice_scrub_expr"
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onStartVoiceRefRecording != null && onStopVoiceRefRecording != null) {
+                        val isRec = uiState.isRecordingCustomVoiceRef
+                        AcKey(
+                            onClick = {
+                                if (isRec) {
+                                    onStopVoiceRefRecording()
+                                } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                    onStartVoiceRefRecording()
+                                } else {
+                                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
+                            selected = isRec,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            size = AcKeySize.Small,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("voice_ref_record_button")
+                        ) { tint ->
+                            Icon(
+                                imageVector = if (isRec) Icons.Sharp.Stop else Icons.Sharp.Mic,
+                                contentDescription = null,
+                                tint = if (isRec) AcTokens.DisplayInk else AcTokens.KoOrange,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = when {
+                                    isRec -> "stop & save ref"
+                                    settings.customVoiceRefSha.isNotBlank() -> "re-record ref"
+                                    else -> "record voice ref"
+                                },
+                                style = AcType.Label.copy(color = tint, fontSize = 11.5.sp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (settings.customVoiceRefSha.isNotBlank() && onClearVoiceRef != null) {
+                        AcKey(
+                            label = "reset ref",
+                            onClick = onClearVoiceRef,
+                            size = AcKeySize.Small,
+                            modifier = Modifier.testTag("voice_ref_reset_button")
+                        )
+                    }
+                    if (onAuditionVoice != null) {
+                        AcKey(
+                            onClick = onAuditionVoice,
+                            enabled = !uiState.isAuditioningVoice,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            size = AcKeySize.Small,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("voice_audition_button")
+                        ) { tint ->
+                            Icon(Icons.Sharp.PlayArrow, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = if (uiState.isAuditioningVoice) "voicing…" else "audition voice",
+                                style = AcType.Label.copy(color = tint, fontSize = 11.5.sp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (options == null) {
+            Text(
+                text = if (uiState.isLoadingStudioOptions) {
+                    "Syncing studio voices & active providers from Mac Studio…"
+                } else {
+                    "Connect to Mac Studio and tap Refresh to sync voices & providers."
+                },
+                style = AcType.BodySmall.copy(color = AcTokens.Ink2)
+            )
+        } else {
 
             // =================================================================
             // 03 · IMAGE & VIDEO GEN PROVIDERS ACTIVE {x, y, z} (TX-6 Switches)
