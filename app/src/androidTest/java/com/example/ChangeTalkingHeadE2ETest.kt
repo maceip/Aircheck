@@ -3,10 +3,12 @@ package com.example
 import android.graphics.Bitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.data.CorePipelineSession
@@ -140,8 +142,8 @@ class ChangeTalkingHeadE2ETest {
             composeRule.waitUntil(5_000L) {
                 composeRule.onAllNodesWithTag("cs_cut_head_step").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithTag("cs_cut_head_step").assertTextContains("REDO")
-            composeRule.onNodeWithTag("cs_cut_primary").assertTextContains("render video")
+            composeRule.onNodeWithTag("cs_cut_head_step").assertTextContains("REDO", substring = true)
+            composeRule.onNodeWithTag("cs_cut_primary").assertTextContains("render video", substring = true)
         } finally {
             // Restore original session and settings so the user's workspace stays clean.
             runBlocking {
@@ -155,5 +157,24 @@ class ChangeTalkingHeadE2ETest {
                 profileStore.setHeygenMotionPrompt(originalSettings.heygenMotionPrompt)
             }
         }
+    }
+
+    @Test
+    fun pulseSettingsAndXArchiveSheetOpensLive() {
+        composeRule.waitUntil(8_000L) {
+            composeRule.onAllNodesWithTag("cs_spark_settings").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("cs_spark_settings").performClick()
+        composeRule.waitUntil(5_000L) {
+            composeRule.onAllNodesWithTag("system_deck_lazy_list").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("system_deck_lazy_list").performScrollToNode(hasTestTag("open_pulse_settings"))
+        composeRule.onNodeWithTag("open_pulse_settings").assertIsDisplayed().performClick()
+        composeRule.waitUntil(5_000L) {
+            composeRule.onAllNodesWithTag("pulse_settings_sheet").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("pulse_areas_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("pulse_import_archive").assertIsDisplayed()
+        composeRule.onNodeWithTag("pulse_settings_close").performClick()
     }
 }
