@@ -905,10 +905,15 @@ class ClipStudioV5ComposeTest {
         waitUntil(timeoutMillis = 5_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             val s = studioVm.uiState.value.settings
+            val persisted = runBlocking { app.container.profileStore.current() }
             s.rigVoiceBackend == "s2pro_v002" &&
                 s.heygenLookId == "8445adef497a4fbabef51263b2d2bcef" &&
                 s.heygenEngine == "avatar_v" &&
-                s.heygenMotionPrompt == "calm broadcast anchor delivery"
+                s.heygenMotionPrompt == "calm broadcast anchor delivery" &&
+                persisted.rigVoiceBackend == "s2pro_v002" &&
+                persisted.heygenLookId == "8445adef497a4fbabef51263b2d2bcef" &&
+                persisted.heygenEngine == "avatar_v" &&
+                persisted.heygenMotionPrompt == "calm broadcast anchor delivery"
         }
 
         // Verify persisted settings are actually transmitted by MacRigRenderGateway
@@ -1079,5 +1084,205 @@ class ClipStudioV5ComposeTest {
         assertTrue(capturedRenderBodies[0].contains("\"video_backend\":\"avatarforcing_mlx\""))
         assertTrue(capturedRenderBodies[1].contains("\"video_backend\":\"longcat_avatar_mlx\""))
         assertTrue(capturedRenderBodies[1].contains("\"heygen_motion_prompt\":\"warm broadcast desk lighting\""))
+    }
+
+    @Test
+    fun changeTalkingHeadFromCutInvalidatesHeadPreservesVoiceAndUpdatesUi() = runComposeUiTest {
+        val server = startTestServer()
+        server.createContext("/v1/studio/options") { ex ->
+            val resp = """
+                {
+                  "schema_version": 2,
+                  "tts_backend": "auto",
+                  "video_backend": "heygen",
+                  "voice_backends": [
+                    {"id":"auto","label":"Auto","available":true,"execution":"auto","detail":"ok"}
+                  ],
+                  "video_backends": [
+                    {"id":"heygen","label":"HeyGen Avatar","available":true,"execution":"hosted","detail":"2 looks"},
+                    {"id":"avatarforcing_mlx","label":"AvatarForcing MLX","available":true,"execution":"local_mlx","detail":"ok"}
+                  ],
+                  "heygen": {
+                    "available": true,
+                    "looks": [
+                      {"id":"look_a","name":"Anchor A","preview_image_url":""},
+                      {"id":"look_b","name":"Anchor B","preview_image_url":""}
+                    ],
+                    "engines": [
+                      {"id":"heygen-avatar-6","label":"Avatar 6","resolutions":["1080p","2k"]},
+                      {"id":"heygen-avatar-6-turbo","label":"Avatar 6 Turbo","resolutions":["1080p","2k"]}
+                    ],
+                    "voice": null
+                  },
+                  "defaults": {"heygen_look_id":"look_a","heygen_engine":"heygen-avatar-6","heygen_resolution":"1080p"}
+                }
+            """.trimIndent().toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(200, resp.size.toLong())
+            ex.responseBody.use { it.write(resp) }
+        }
+        server.start()
+        httpServer = server
+        val rigUrl = "http://127.0.0.1:${server.address.port}"
+
+        fun jpegBytes(color: Int): ByteArray {
+            val bmp = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(color)
+            return ByteArrayOutputStream().use { out ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                bmp.recycle()
+                out.toByteArray()
+            }
+        }
+
+        val sha1 = runBlocking { app.container.casStore.putBytes(jpegBytes(0xFF204080.toInt()), "jpg").sha256 }
+        val sha2 = runBlocking { app.container.casStore.putBytes(jpegBytes(0xFF804020.toInt()), "jpg").sha256 }
+        val voiceSha = runBlocking { app.container.casStore.putBytes(ByteArray(64) { 1 }, "wav").sha256 }
+        val headSha = runBlocking { app.container.casStore.putBytes(ByteArray(64) { 2 }, "mp4").sha256 }
+        val finalSha = runBlocking { app.container.casStore.putBytes(ByteArray(64) { 3 }, "mp4").sha256 }
+
+        val seeded = CorePipelineSession(
+            id = "sess_swap_head",
+            scriptId = "proj_swap",
+            title = "Existing Script",
+            clauses = listOf(
+                CoreStoryClause(id = "c0", index = 0, spokenText = "Line one.", startMs = 0, endMs = 2000),
+                CoreStoryClause(id = "c1", index = 1, spokenText = "Line two.", startMs = 2000, endMs = 4000)
+            ),
+            voicedClauseTexts = listOf("Line one.", "Line two."),
+            ttsVoiceSha = voiceSha,
+            ttsAudioUrl = "/v1/renders/tts_keep.wav",
+            ttsDurationMs = 4000L,
+            talkingHeadJobId = "job_old",
+            talkingHeadSha = headSha,
+            talkingHeadVideoUrl = "/v1/renders/job_old.mp4",
+            finalClipId = "clip_old",
+            finalVideoSha = finalSha,
+            finalVideoUrl = "/v1/renders/clip_old.mp4"
+        )
+
+        runBlocking {
+            app.container.profileStore.setTailscaleRigUrl(rigUrl)
+            app.container.profileStore.setHeygenLookId("")
+            app.container.profileStore.setDefaultPhotoSha(sha1)
+            app.container.profileStore.setDefaultPhotoSha(sha2)
+            app.container.profileStore.setDefaultPhotoSha(sha1)
+            app.container.localRepo.saveCorePipelineSession(seeded)
+        }
+
+        val studioVm = StudioViewModel(app)
+        val draftVm = DraftDeckViewModel(app)
+        var screen by mutableStateOf(ClipStudioScreen.CUT)
+
+        setContent {
+            val sState by studioVm.uiState.collectAsStateWithLifecycle()
+            val dState by draftVm.uiState.collectAsStateWithLifecycle()
+            AircheckTheme {
+                ClipStudioShell(
+                    draftState = dState,
+                    draftVm = draftVm,
+                    studioState = sState,
+                    studioVm = studioVm,
+                    screen = screen,
+                    onScreen = { screen = it },
+                    onOpenSettings = {}
+                )
+            }
+        }
+
+        waitUntil(timeoutMillis = 6_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            studioVm.uiState.value.corePipelineSession.id == seeded.id &&
+                studioVm.uiState.value.corePipelineSession.hasTalkingHead
+        }
+
+        // 1. Direct 1-tap "Change talking head" tile on 03 CUT opens 02 PICTURE.
+        onNodeWithTag("cs_cut_change_head").assertIsDisplayed().performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            onAllNodesWithTag("cs_backdrop_root").fetchSemanticsNodes().isNotEmpty()
+        }
+        waitUntil(timeoutMillis = 5_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            onAllNodesWithTag("cs_pic_custom_$sha2").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // 2. Picking alternate portrait synchronously clears talkingHead & final cut while preserving voice.
+        onNodeWithTag("cs_pic_custom_$sha2").performClick()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val uiSession = studioVm.uiState.value.corePipelineSession
+        assertEquals(voiceSha, uiSession.ttsVoiceSha)
+        assertTrue(uiSession.hasTtsAudio)
+        assertTrue(!uiSession.hasTalkingHead)
+        assertTrue(!uiSession.hasFinalVideo)
+
+        waitUntil(timeoutMillis = 5_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val persisted = runBlocking { app.container.localRepo.getLatestCorePipelineSession() }
+            persisted != null && persisted.ttsVoiceSha == voiceSha && !persisted.hasTalkingHead && !persisted.hasFinalVideo
+        }
+
+        // 3. Primary CTA on 02 PICTURE flips to "re-render head".
+        onNodeWithText("re-render head", ignoreCase = true).assertIsDisplayed()
+
+        // 4. Returning to 03 CUT shows HEAD · REDO, unified "render video" CTA, and tappable HEAD step.
+        if (onAllNodesWithTag("cs_toast_ok").fetchSemanticsNodes().isNotEmpty()) {
+            onNodeWithTag("cs_toast_ok").performClick()
+        }
+        onNodeWithTag("cs_crumb_3").performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            onAllNodesWithTag("cs_cut_head_step").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText("● HEAD · REDO").assertIsDisplayed()
+        onNodeWithText("render video", ignoreCase = true).assertIsDisplayed()
+        onNodeWithTag("cs_cut_head_step").performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            onAllNodesWithTag("cs_backdrop_root").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // 5. Also verify HeyGen engine/resolution/motion prompt changes invalidate a rendered head synchronously.
+        var bump = 10_000L
+        fun reseedRenderedHead() {
+            bump += 10_000L
+            runBlocking {
+                app.container.localRepo.saveCorePipelineSession(
+                    seeded.copy(updatedAtMillis = System.currentTimeMillis() + bump)
+                )
+            }
+            waitUntil(timeoutMillis = 5_000) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                studioVm.uiState.value.corePipelineSession.hasTalkingHead
+            }
+        }
+
+        reseedRenderedHead()
+        studioVm.setHeygenEngine("heygen-avatar-6-turbo")
+        assertTrue(!studioVm.uiState.value.corePipelineSession.hasTalkingHead)
+        assertEquals(voiceSha, studioVm.uiState.value.corePipelineSession.ttsVoiceSha)
+        waitUntil(timeoutMillis = 5_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val p = runBlocking { app.container.localRepo.getLatestCorePipelineSession() }
+            p != null && !p.hasTalkingHead && p.ttsVoiceSha == voiceSha
+        }
+
+        reseedRenderedHead()
+        studioVm.setHeygenResolution("2k")
+        assertTrue(!studioVm.uiState.value.corePipelineSession.hasTalkingHead)
+        waitUntil(timeoutMillis = 5_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val p = runBlocking { app.container.localRepo.getLatestCorePipelineSession() }
+            p != null && !p.hasTalkingHead
+        }
+
+        reseedRenderedHead()
+        studioVm.setHeygenMotionPrompt("calm news anchor subtle nods")
+        assertTrue(!studioVm.uiState.value.corePipelineSession.hasTalkingHead)
+        waitUntil(timeoutMillis = 5_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val p = runBlocking { app.container.localRepo.getLatestCorePipelineSession() }
+            p != null && !p.hasTalkingHead
+        }
     }
 }

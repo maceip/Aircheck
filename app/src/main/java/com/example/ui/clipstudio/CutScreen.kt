@@ -31,6 +31,7 @@ import androidx.compose.material.icons.sharp.ClosedCaption
 import androidx.compose.material.icons.sharp.ContentCut
 import androidx.compose.material.icons.sharp.CropLandscape
 import androidx.compose.material.icons.sharp.CropPortrait
+import androidx.compose.material.icons.sharp.Face
 import androidx.compose.material.icons.sharp.Layers
 import androidx.compose.material.icons.sharp.Movie
 import androidx.compose.material.icons.sharp.Pause
@@ -274,7 +275,8 @@ fun CutScreen(
                 cutCurrent = cutCurrent,
                 unsyncedCount = unsynced.size,
                 exported = state.exportState == ExportState.EXPORTED && cutCurrent,
-                leds = leds
+                leds = leds,
+                onTapHead = { onNavigate(2) }
             )
 
             StudioStatusLine(
@@ -430,7 +432,7 @@ fun CutScreen(
             val activeOverlayCount = gfxSpans.size
             StudioDock(
                 leading = {
-                    AcOpTileGrid(modifier = Modifier.width(100.dp)) {
+                    AcOpTileGrid(modifier = Modifier.width(136.dp)) {
                         AcOpTile(
                             icon = Icons.Sharp.Layers,
                             contentDescription = if (activeOverlayCount > 0) "Overlays, $activeOverlayCount on screen" else "Overlays",
@@ -439,6 +441,15 @@ fun CutScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("cs_cut_look")
+                        )
+                        AcOpTile(
+                            icon = Icons.Sharp.Face,
+                            contentDescription = "Change talking head",
+                            onClick = { onNavigate(2) },
+                            height = 50.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("cs_cut_change_head")
                         )
                         AcOpTile(
                             icon = Icons.Sharp.SwapHoriz,
@@ -556,12 +567,14 @@ private fun CutPipelineStatusLine(
     cutCurrent: Boolean,
     unsyncedCount: Int,
     exported: Boolean,
-    leds: PipelineLedState
+    leds: PipelineLedState,
+    onTapHead: () -> Unit = {}
 ) {
-    data class Step(val label: String, val done: Boolean, val stale: Boolean, val working: Boolean)
+    data class Step(val label: String, val done: Boolean, val stale: Boolean, val working: Boolean, val onClick: (() -> Unit)? = null, val tag: String? = null)
+    val headNeedsRender = (hasTalkingHead && unsyncedCount > 0) || (hasTtsAudio && !hasTalkingHead)
     val steps = listOf(
         Step("voice", hasTtsAudio && unsyncedCount == 0, unsyncedCount > 0, leds.voice == LedState.WORKING),
-        Step("head", hasTalkingHead && unsyncedCount == 0, hasTalkingHead && unsyncedCount > 0, leds.head == LedState.WORKING),
+        Step("head", hasTalkingHead && unsyncedCount == 0, headNeedsRender, leds.head == LedState.WORKING, onClick = onTapHead, tag = "cs_cut_head_step"),
         Step("cut", cutCurrent, hasFinalVideo && !cutCurrent, leds.cut == LedState.WORKING),
         Step("export", exported, false, false)
     )
@@ -587,7 +600,16 @@ private fun CutPipelineStatusLine(
                     step.done -> "✓ ${step.label}" to AcTokens.OpGreen
                     else -> "· ${step.label}" to AcTokens.OpGrey
                 }
-                Text(text.uppercase(), style = AcType.Caption.copy(color = color, fontSize = 9.5.sp), maxLines = 1, softWrap = false)
+                val itemModifier = Modifier
+                    .then(if (step.tag != null) Modifier.testTag(step.tag) else Modifier)
+                    .then(if (step.onClick != null) Modifier.clickable(onClick = step.onClick) else Modifier)
+                Text(
+                    text.uppercase(),
+                    style = AcType.Caption.copy(color = color, fontSize = 9.5.sp),
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = itemModifier
+                )
             }
         }
     }

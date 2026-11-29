@@ -1168,20 +1168,31 @@ class StudioViewModel internal constructor(
                 }
                 if (jpegBytes.isEmpty()) throw IllegalStateException("Selected photo could not be encoded.")
                 val stored = casStore.putBytes(jpegBytes, "jpg")
-                profileStore.setDefaultPhotoSha(stored.sha256)
-                profileStore.setHeygenLookId("")
-                val curProj = _uiState.value.activeProject
-                persistProject(
-                    curProj.copy(
-                        stageConfig = curProj.stageConfig.copy(photoSha = stored.sha256)
-                    )
-                )
-                invalidateStaleHeadAndCutInSession()
-                _uiState.update {
-                    it.copy(
-                        errorMessage = null,
-                        toastMessage = "presenter photo updated"
-                    )
+                studioSaveMutex.withLock {
+                    profileStore.setDefaultPhotoSha(stored.sha256)
+                    profileStore.setHeygenLookId("")
+                    val curProj = _uiState.value.activeProject
+                    val updatedProj = curProj.copy(stageConfig = curProj.stageConfig.copy(photoSha = stored.sha256))
+                    persistProject(updatedProj)
+                    val invalidated = _uiState.value.corePipelineSession.withoutHeadAndCut()
+                    if (invalidated !== _uiState.value.corePipelineSession) {
+                        localRepo.saveCorePipelineSession(invalidated)
+                    }
+                    val nextSaved = (listOf(stored.sha256) + _uiState.value.settings.savedAvatarPhotoShas).distinct().take(12)
+                    _uiState.update {
+                        it.copy(
+                            activeProject = updatedProj,
+                            corePipelineSession = invalidated,
+                            exportState = if (invalidated !== it.corePipelineSession) ExportState.IDLE else it.exportState,
+                            settings = it.settings.copy(
+                                heygenLookId = "",
+                                savedAvatarPhotoShas = nextSaved,
+                                persona = it.settings.persona.copy(defaultPhotoSha = stored.sha256)
+                            ),
+                            errorMessage = null,
+                            toastMessage = "presenter photo updated"
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1195,16 +1206,26 @@ class StudioViewModel internal constructor(
 
     /** Clears the custom device presenter photo so the rig uses its default avatar portrait. */
     fun clearAnchorPhoto() {
-        viewModelScope.launch(Dispatchers.IO) {
-            profileStore.setDefaultPhotoSha("")
-            val curProj = _uiState.value.activeProject
-            persistProject(
-                curProj.copy(
-                    stageConfig = curProj.stageConfig.copy(photoSha = null)
-                )
+        val clearedProj = _uiState.value.activeProject.let { p ->
+            p.copy(stageConfig = p.stageConfig.copy(photoSha = null))
+        }
+        val invalidated = _uiState.value.corePipelineSession.withoutHeadAndCut()
+        val headCleared = invalidated !== _uiState.value.corePipelineSession
+        _uiState.update { st ->
+            st.copy(
+                activeProject = clearedProj,
+                corePipelineSession = invalidated,
+                exportState = if (headCleared) ExportState.IDLE else st.exportState,
+                settings = st.settings.copy(persona = st.settings.persona.copy(defaultPhotoSha = "")),
+                toastMessage = "using default presenter photo"
             )
-            invalidateStaleHeadAndCutInSession()
-            _uiState.update { it.copy(toastMessage = "using default presenter photo") }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            studioSaveMutex.withLock {
+                profileStore.setDefaultPhotoSha("")
+                persistProject(clearedProj)
+                if (headCleared) localRepo.saveCorePipelineSession(invalidated)
+            }
         }
     }
 
@@ -2617,10 +2638,9 @@ class StudioViewModel internal constructor(
         viewModelScope.launch { profileStore.setHardwareTheme(theme) }
     }
 
-    private suspend fun invalidateStaleHeadAndCutInSession() {
-        val cur = _uiState.value.corePipelineSession
-        if (!cur.hasTalkingHead && !cur.hasFinalVideo) return
-        val invalidated = cur.copy(
+    private fun CorePipelineSession.withoutHeadAndCut(): CorePipelineSession {
+        if (!hasTalkingHead && !hasFinalVideo && pendingHeadJobId.isNullOrBlank()) return this
+        return copy(
             talkingHeadJobId = null,
             pendingHeadJobId = null,
             talkingHeadSha = null,
@@ -2629,16 +2649,13 @@ class StudioViewModel internal constructor(
             finalVideoSha = null,
             finalVideoUrl = null,
             lastCutSignature = null,
-            updatedAtMillis = System.currentTimeMillis()
+            updatedAtMillis = maxOf(System.currentTimeMillis(), updatedAtMillis + 1L)
         )
-        _uiState.update { it.copy(corePipelineSession = invalidated, exportState = ExportState.IDLE) }
-        localRepo.saveCorePipelineSession(invalidated)
     }
 
-    private suspend fun invalidateStaleVoiceAndHeadInSession() {
-        val cur = _uiState.value.corePipelineSession
-        if (!cur.hasTtsAudio && !cur.hasTalkingHead && !cur.hasFinalVideo) return
-        val invalidated = cur.copy(
+    private fun CorePipelineSession.withoutVoiceAndHead(): CorePipelineSession {
+        if (!hasTtsAudio && !hasTalkingHead && !hasFinalVideo && pendingHeadJobId.isNullOrBlank()) return this
+        return copy(
             ttsVoiceSha = null,
             ttsAudioUrl = null,
             talkingHeadJobId = null,
@@ -2649,25 +2666,30 @@ class StudioViewModel internal constructor(
             finalVideoSha = null,
             finalVideoUrl = null,
             lastCutSignature = null,
-            updatedAtMillis = System.currentTimeMillis()
+            updatedAtMillis = maxOf(System.currentTimeMillis(), updatedAtMillis + 1L)
         )
-        _uiState.update { it.copy(corePipelineSession = invalidated, exportState = ExportState.IDLE) }
-        localRepo.saveCorePipelineSession(invalidated)
     }
 
     fun setRigVoiceBackend(backend: String) {
         val clean = backend.trim().lowercase().ifBlank { "auto" }
         val changed = !_uiState.value.settings.rigVoiceBackend.equals(clean, ignoreCase = true)
         val label = _uiState.value.studioRigOptions?.voiceBackends?.firstOrNull { it.id == clean }?.label ?: clean
+        var sessionToPersist: CorePipelineSession? = null
         _uiState.update { st ->
+            val nextSession = if (changed) st.corePipelineSession.withoutVoiceAndHead() else st.corePipelineSession
+            if (nextSession !== st.corePipelineSession) sessionToPersist = nextSession
             st.copy(
+                corePipelineSession = nextSession,
+                exportState = if (nextSession !== st.corePipelineSession) ExportState.IDLE else st.exportState,
                 settings = st.settings.copy(rigVoiceBackend = clean),
                 toastMessage = "Voice engine: $label"
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
-            profileStore.setRigVoiceBackend(clean)
-            if (changed) invalidateStaleVoiceAndHeadInSession()
+            studioSaveMutex.withLock {
+                profileStore.setRigVoiceBackend(clean)
+                sessionToPersist?.let { localRepo.saveCorePipelineSession(it) }
+            }
         }
     }
 
@@ -2675,15 +2697,22 @@ class StudioViewModel internal constructor(
         val clean = backend.trim().lowercase().ifBlank { "heygen" }
         val changed = !_uiState.value.settings.rigVideoBackend.equals(clean, ignoreCase = true)
         val label = _uiState.value.studioRigOptions?.videoBackends?.firstOrNull { it.id == clean }?.label ?: clean
+        var sessionToPersist: CorePipelineSession? = null
         _uiState.update { st ->
+            val nextSession = if (changed) st.corePipelineSession.withoutHeadAndCut() else st.corePipelineSession
+            if (nextSession !== st.corePipelineSession) sessionToPersist = nextSession
             st.copy(
+                corePipelineSession = nextSession,
+                exportState = if (nextSession !== st.corePipelineSession) ExportState.IDLE else st.exportState,
                 settings = st.settings.copy(rigVideoBackend = clean),
                 toastMessage = "Video provider: $label"
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
-            profileStore.setRigVideoBackend(clean)
-            if (changed) invalidateStaleHeadAndCutInSession()
+            studioSaveMutex.withLock {
+                profileStore.setRigVideoBackend(clean)
+                sessionToPersist?.let { localRepo.saveCorePipelineSession(it) }
+            }
         }
     }
 
@@ -2764,25 +2793,31 @@ class StudioViewModel internal constructor(
                     aspect = aspect,
                     photoSha = srcSha
                 )
-                profileStore.setDefaultPhotoSha(stored.sha256)
-                profileStore.setHeygenLookId("")
-                val curProj = _uiState.value.activeProject
-                val updatedProj = curProj.copy(stageConfig = curProj.stageConfig.copy(photoSha = stored.sha256))
-                persistProject(updatedProj)
-                invalidateStaleHeadAndCutInSession()
-                val nextSaved = (listOf(stored.sha256) + _uiState.value.settings.savedAvatarPhotoShas).distinct().take(12)
-                _uiState.update { cur ->
-                    cur.copy(
-                        isPerturbingPortrait = false,
-                        perturbStatusLabel = null,
-                        activeProject = updatedProj,
-                        settings = cur.settings.copy(
-                            heygenLookId = "",
-                            savedAvatarPhotoShas = nextSaved,
-                            persona = cur.settings.persona.copy(defaultPhotoSha = stored.sha256)
-                        ),
-                        toastMessage = "Portrait perturbed & selected"
-                    )
+                studioSaveMutex.withLock {
+                    profileStore.setDefaultPhotoSha(stored.sha256)
+                    profileStore.setHeygenLookId("")
+                    val curProj = _uiState.value.activeProject
+                    val updatedProj = curProj.copy(stageConfig = curProj.stageConfig.copy(photoSha = stored.sha256))
+                    persistProject(updatedProj)
+                    val invalidated = _uiState.value.corePipelineSession.withoutHeadAndCut()
+                    val headCleared = invalidated !== _uiState.value.corePipelineSession
+                    if (headCleared) localRepo.saveCorePipelineSession(invalidated)
+                    val nextSaved = (listOf(stored.sha256) + _uiState.value.settings.savedAvatarPhotoShas).distinct().take(12)
+                    _uiState.update { cur ->
+                        cur.copy(
+                            isPerturbingPortrait = false,
+                            perturbStatusLabel = null,
+                            activeProject = updatedProj,
+                            corePipelineSession = invalidated,
+                            exportState = if (headCleared) ExportState.IDLE else cur.exportState,
+                            settings = cur.settings.copy(
+                                heygenLookId = "",
+                                savedAvatarPhotoShas = nextSaved,
+                                persona = cur.settings.persona.copy(defaultPhotoSha = stored.sha256)
+                            ),
+                            toastMessage = "Portrait perturbed & selected"
+                        )
+                    }
                 }
             } catch (e: Exception) {
                 _uiState.update {
@@ -2799,20 +2834,42 @@ class StudioViewModel internal constructor(
     fun setVoicePace(pace: Float) {
         val clamped = (Math.round(pace.coerceIn(0.80f, 1.25f) * 20f) / 20f)
         val changed = kotlin.math.abs(_uiState.value.settings.voicePace - clamped) >= 0.01f
-        _uiState.update { st -> st.copy(settings = st.settings.copy(voicePace = clamped)) }
+        var sessionToPersist: CorePipelineSession? = null
+        _uiState.update { st ->
+            val nextSession = if (changed) st.corePipelineSession.withoutVoiceAndHead() else st.corePipelineSession
+            if (nextSession !== st.corePipelineSession) sessionToPersist = nextSession
+            st.copy(
+                corePipelineSession = nextSession,
+                exportState = if (nextSession !== st.corePipelineSession) ExportState.IDLE else st.exportState,
+                settings = st.settings.copy(voicePace = clamped)
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            profileStore.setVoicePace(clamped)
-            if (changed) invalidateStaleVoiceAndHeadInSession()
+            studioSaveMutex.withLock {
+                profileStore.setVoicePace(clamped)
+                sessionToPersist?.let { localRepo.saveCorePipelineSession(it) }
+            }
         }
     }
 
     fun setVoiceExpressiveness(expressiveness: Float) {
         val clamped = (Math.round(expressiveness.coerceIn(0f, 1f) * 20f) / 20f)
         val changed = kotlin.math.abs(_uiState.value.settings.voiceExpressiveness - clamped) >= 0.01f
-        _uiState.update { st -> st.copy(settings = st.settings.copy(voiceExpressiveness = clamped)) }
+        var sessionToPersist: CorePipelineSession? = null
+        _uiState.update { st ->
+            val nextSession = if (changed) st.corePipelineSession.withoutVoiceAndHead() else st.corePipelineSession
+            if (nextSession !== st.corePipelineSession) sessionToPersist = nextSession
+            st.copy(
+                corePipelineSession = nextSession,
+                exportState = if (nextSession !== st.corePipelineSession) ExportState.IDLE else st.exportState,
+                settings = st.settings.copy(voiceExpressiveness = clamped)
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            profileStore.setVoiceExpressiveness(clamped)
-            if (changed) invalidateStaleVoiceAndHeadInSession()
+            studioSaveMutex.withLock {
+                profileStore.setVoiceExpressiveness(clamped)
+                sessionToPersist?.let { localRepo.saveCorePipelineSession(it) }
+            }
         }
     }
 
@@ -2840,29 +2897,42 @@ class StudioViewModel internal constructor(
             }
             val stored = casStore.putFile(saved, "wav")
             saved.delete()
-            profileStore.setCustomVoiceRefSha(stored.sha256)
-            invalidateStaleVoiceAndHeadInSession()
-            _uiState.update { st ->
-                st.copy(
-                    isRecordingCustomVoiceRef = false,
-                    settings = st.settings.copy(customVoiceRefSha = stored.sha256),
-                    toastMessage = "Custom voice clone reference saved"
-                )
+            studioSaveMutex.withLock {
+                profileStore.setCustomVoiceRefSha(stored.sha256)
+                val invalidated = _uiState.value.corePipelineSession.withoutVoiceAndHead()
+                val cleared = invalidated !== _uiState.value.corePipelineSession
+                if (cleared) localRepo.saveCorePipelineSession(invalidated)
+                _uiState.update { st ->
+                    st.copy(
+                        isRecordingCustomVoiceRef = false,
+                        corePipelineSession = invalidated,
+                        exportState = if (cleared) ExportState.IDLE else st.exportState,
+                        settings = st.settings.copy(customVoiceRefSha = stored.sha256),
+                        toastMessage = "Custom voice clone reference saved"
+                    )
+                }
             }
         }
     }
 
     fun clearCustomVoiceRef() {
         val changed = _uiState.value.settings.customVoiceRefSha.isNotBlank()
+        var sessionToPersist: CorePipelineSession? = null
         _uiState.update { st ->
+            val nextSession = if (changed) st.corePipelineSession.withoutVoiceAndHead() else st.corePipelineSession
+            if (nextSession !== st.corePipelineSession) sessionToPersist = nextSession
             st.copy(
+                corePipelineSession = nextSession,
+                exportState = if (nextSession !== st.corePipelineSession) ExportState.IDLE else st.exportState,
                 settings = st.settings.copy(customVoiceRefSha = ""),
                 toastMessage = "Reset to studio voice reference"
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
-            profileStore.setCustomVoiceRefSha("")
-            if (changed) invalidateStaleVoiceAndHeadInSession()
+            studioSaveMutex.withLock {
+                profileStore.setCustomVoiceRefSha("")
+                sessionToPersist?.let { localRepo.saveCorePipelineSession(it) }
+            }
         }
     }
 
@@ -2911,9 +2981,14 @@ class StudioViewModel internal constructor(
         if (clean.isEmpty()) return
         val curProj = _uiState.value.activeProject
         val updatedProj = curProj.copy(stageConfig = curProj.stageConfig.copy(photoSha = clean))
+        var sessionToPersist: CorePipelineSession? = null
         _uiState.update { st ->
+            val nextSession = st.corePipelineSession.withoutHeadAndCut()
+            if (nextSession !== st.corePipelineSession) sessionToPersist = nextSession
             st.copy(
                 activeProject = updatedProj,
+                corePipelineSession = nextSession,
+                exportState = if (nextSession !== st.corePipelineSession) ExportState.IDLE else st.exportState,
                 settings = st.settings.copy(
                     heygenLookId = "",
                     persona = st.settings.persona.copy(defaultPhotoSha = clean)
@@ -2922,10 +2997,12 @@ class StudioViewModel internal constructor(
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
-            profileStore.setDefaultPhotoSha(clean)
-            profileStore.setHeygenLookId("")
-            persistProject(updatedProj)
-            invalidateStaleHeadAndCutInSession()
+            studioSaveMutex.withLock {
+                profileStore.setDefaultPhotoSha(clean)
+                profileStore.setHeygenLookId("")
+                persistProject(updatedProj)
+                sessionToPersist?.let { localRepo.saveCorePipelineSession(it) }
+            }
         }
     }
 
@@ -2996,9 +3073,14 @@ class StudioViewModel internal constructor(
         val clearedProj = _uiState.value.activeProject.let { p ->
             p.copy(stageConfig = p.stageConfig.copy(photoSha = null))
         }
+        var sessionToPersist: CorePipelineSession? = null
         _uiState.update { st ->
+            val nextSession = st.corePipelineSession.withoutHeadAndCut()
+            if (nextSession !== st.corePipelineSession) sessionToPersist = nextSession
             st.copy(
                 activeProject = clearedProj,
+                corePipelineSession = nextSession,
+                exportState = if (nextSession !== st.corePipelineSession) ExportState.IDLE else st.exportState,
                 settings = st.settings.copy(
                     heygenLookId = clean,
                     persona = st.settings.persona.copy(defaultPhotoSha = "")
@@ -3007,10 +3089,12 @@ class StudioViewModel internal constructor(
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
-            profileStore.setHeygenLookId(clean)
-            profileStore.setDefaultPhotoSha("")
-            persistProject(clearedProj)
-            invalidateStaleHeadAndCutInSession()
+            studioSaveMutex.withLock {
+                profileStore.setHeygenLookId(clean)
+                profileStore.setDefaultPhotoSha("")
+                persistProject(clearedProj)
+                sessionToPersist?.let { localRepo.saveCorePipelineSession(it) }
+            }
             // Cache the portrait JPEG into CAS so local MLX providers (LongCat / AvatarForcing / MuseTalk)
             // and Newsroom/Backdrop previews use this exact portrait automatically!
             val previewUrl = lookOpt?.previewImageUrl?.trim().orEmpty()
@@ -3033,16 +3117,20 @@ class StudioViewModel internal constructor(
                     if (jpgBytes.isNotEmpty()) casStore.putBytes(jpgBytes, "jpg").sha256 else null
                 }.getOrNull()
                 if (!cachedSha.isNullOrBlank()) {
-                    profileStore.setDefaultPhotoSha(cachedSha)
-                    val curProj = _uiState.value.activeProject
-                    val updatedProj = curProj.copy(stageConfig = curProj.stageConfig.copy(photoSha = cachedSha))
-                    _uiState.update { st ->
-                        st.copy(
-                            activeProject = updatedProj,
-                            settings = st.settings.copy(persona = st.settings.persona.copy(defaultPhotoSha = cachedSha))
-                        )
+                    studioSaveMutex.withLock {
+                        if (_uiState.value.settings.heygenLookId == clean) {
+                            profileStore.setDefaultPhotoSha(cachedSha)
+                            val curProj = _uiState.value.activeProject
+                            val updatedProj = curProj.copy(stageConfig = curProj.stageConfig.copy(photoSha = cachedSha))
+                            _uiState.update { st ->
+                                st.copy(
+                                    activeProject = updatedProj,
+                                    settings = st.settings.copy(persona = st.settings.persona.copy(defaultPhotoSha = cachedSha))
+                                )
+                            }
+                            persistProject(updatedProj)
+                        }
                     }
-                    persistProject(updatedProj)
                 }
             }
         }
@@ -3050,44 +3138,73 @@ class StudioViewModel internal constructor(
 
     fun setHeygenEngine(engine: String) {
         val clean = engine.trim().lowercase().ifBlank { "heygen-avatar-6" }
+        val changed = !_uiState.value.settings.heygenEngine.equals(clean, ignoreCase = true)
         val label = _uiState.value.studioRigOptions?.heygenEngines?.firstOrNull { it.id == clean }?.label ?: clean
+        var sessionToPersist: CorePipelineSession? = null
         _uiState.update { st ->
             val adjustedRes = when {
                 clean.startsWith("heygen-avatar-6") && st.settings.heygenResolution == "720p" -> "1080p"
                 !clean.startsWith("heygen-avatar-6") && st.settings.heygenResolution == "2k" -> "1080p"
                 else -> st.settings.heygenResolution.ifBlank { "1080p" }
             }
+            val nextSession = if (changed) st.corePipelineSession.withoutHeadAndCut() else st.corePipelineSession
+            if (nextSession !== st.corePipelineSession) sessionToPersist = nextSession
             st.copy(
+                corePipelineSession = nextSession,
+                exportState = if (nextSession !== st.corePipelineSession) ExportState.IDLE else st.exportState,
                 settings = st.settings.copy(heygenEngine = clean, heygenResolution = adjustedRes),
                 toastMessage = "HeyGen engine: $label"
             )
         }
-        viewModelScope.launch {
-            profileStore.setHeygenEngine(clean)
+        viewModelScope.launch(Dispatchers.IO) {
+            studioSaveMutex.withLock {
+                profileStore.setHeygenEngine(clean)
+                sessionToPersist?.let { localRepo.saveCorePipelineSession(it) }
+            }
         }
     }
 
     fun setHeygenResolution(resolution: String) {
         val clean = resolution.trim().lowercase().ifBlank { "1080p" }
+        val changed = !_uiState.value.settings.heygenResolution.equals(clean, ignoreCase = true)
+        var sessionToPersist: CorePipelineSession? = null
         _uiState.update { st ->
+            val nextSession = if (changed) st.corePipelineSession.withoutHeadAndCut() else st.corePipelineSession
+            if (nextSession !== st.corePipelineSession) sessionToPersist = nextSession
             st.copy(
+                corePipelineSession = nextSession,
+                exportState = if (nextSession !== st.corePipelineSession) ExportState.IDLE else st.exportState,
                 settings = st.settings.copy(heygenResolution = clean),
                 toastMessage = "Video quality: ${clean.uppercase()}"
             )
         }
-        viewModelScope.launch {
-            profileStore.setHeygenResolution(clean)
+        viewModelScope.launch(Dispatchers.IO) {
+            studioSaveMutex.withLock {
+                profileStore.setHeygenResolution(clean)
+                sessionToPersist?.let { localRepo.saveCorePipelineSession(it) }
+            }
         }
     }
 
     fun setHeygenMotionPrompt(prompt: String) {
         val clean = prompt.trim().take(400)
+        val changed = _uiState.value.settings.heygenMotionPrompt.trim() != clean
+        var sessionToPersist: CorePipelineSession? = null
         _uiState.update { st ->
-            st.copy(settings = st.settings.copy(heygenMotionPrompt = clean))
+            val nextSession = if (changed) st.corePipelineSession.withoutHeadAndCut() else st.corePipelineSession
+            if (nextSession !== st.corePipelineSession) sessionToPersist = nextSession
+            st.copy(
+                corePipelineSession = nextSession,
+                exportState = if (nextSession !== st.corePipelineSession) ExportState.IDLE else st.exportState,
+                settings = st.settings.copy(heygenMotionPrompt = clean)
+            )
         }
         showToast("Motion prompt saved.")
-        viewModelScope.launch {
-            profileStore.setHeygenMotionPrompt(clean)
+        viewModelScope.launch(Dispatchers.IO) {
+            studioSaveMutex.withLock {
+                profileStore.setHeygenMotionPrompt(clean)
+                sessionToPersist?.let { localRepo.saveCorePipelineSession(it) }
+            }
         }
     }
 

@@ -151,6 +151,9 @@ fun BackdropScreen(
         else -> "generating room set…"
     }
     val hasScriptClauses = state.corePipelineSession.clauses.isNotEmpty()
+    val needsHeadRerender = hasScriptClauses &&
+        state.corePipelineSession.hasTtsAudio &&
+        !state.corePipelineSession.hasTalkingHead
 
     Box(
         modifier
@@ -235,8 +238,12 @@ fun BackdropScreen(
                         )
                     }
                     Text(
-                        text = if (anchorPhotoFile != null) "PORTRAIT · CUSTOM" else "PORTRAIT · STUDIO",
-                        style = AcType.Caption.copy(color = AcTokens.OpGrey),
+                        text = when {
+                            needsHeadRerender -> "NEW HEAD · VOICE KEPT"
+                            anchorPhotoFile != null -> "PORTRAIT · CUSTOM"
+                            else -> "PORTRAIT · STUDIO"
+                        },
+                        style = AcType.Caption.copy(color = if (needsHeadRerender) AcTokens.OpOrange else AcTokens.OpGrey),
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(10.dp)
@@ -508,7 +515,12 @@ fun BackdropScreen(
                         }
                     }
                 },
-                primaryLabel = if (showBackKey) "use this set" else if (hasScriptClauses) "render video" else "next: cut & overlays",
+                primaryLabel = when {
+                    showBackKey -> "use this set"
+                    needsHeadRerender -> "re-render head"
+                    hasScriptClauses -> "render video"
+                    else -> "next: cut & overlays"
+                },
                 primaryIcon = if (hasScriptClauses && !showBackKey) Icons.Sharp.Movie else Icons.AutoMirrored.Sharp.ArrowForward,
                 primaryTag = "cs_picture_render",
                 primaryEnabled = !isPictureBusy && !state.isCoreStageBusy,
