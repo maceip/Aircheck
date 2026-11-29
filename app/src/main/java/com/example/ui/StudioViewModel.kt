@@ -1176,6 +1176,7 @@ class StudioViewModel internal constructor(
                         stageConfig = curProj.stageConfig.copy(photoSha = stored.sha256)
                     )
                 )
+                invalidateStaleHeadAndCutInSession()
                 _uiState.update {
                     it.copy(
                         errorMessage = null,
@@ -1202,6 +1203,7 @@ class StudioViewModel internal constructor(
                     stageConfig = curProj.stageConfig.copy(photoSha = null)
                 )
             )
+            invalidateStaleHeadAndCutInSession()
             _uiState.update { it.copy(toastMessage = "using default presenter photo") }
         }
     }
@@ -2615,8 +2617,47 @@ class StudioViewModel internal constructor(
         viewModelScope.launch { profileStore.setHardwareTheme(theme) }
     }
 
+    private suspend fun invalidateStaleHeadAndCutInSession() {
+        val cur = _uiState.value.corePipelineSession
+        if (!cur.hasTalkingHead && !cur.hasFinalVideo) return
+        val invalidated = cur.copy(
+            talkingHeadJobId = null,
+            pendingHeadJobId = null,
+            talkingHeadSha = null,
+            talkingHeadVideoUrl = null,
+            finalClipId = null,
+            finalVideoSha = null,
+            finalVideoUrl = null,
+            lastCutSignature = null,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        _uiState.update { it.copy(corePipelineSession = invalidated, exportState = ExportState.IDLE) }
+        localRepo.saveCorePipelineSession(invalidated)
+    }
+
+    private suspend fun invalidateStaleVoiceAndHeadInSession() {
+        val cur = _uiState.value.corePipelineSession
+        if (!cur.hasTtsAudio && !cur.hasTalkingHead && !cur.hasFinalVideo) return
+        val invalidated = cur.copy(
+            ttsVoiceSha = null,
+            ttsAudioUrl = null,
+            talkingHeadJobId = null,
+            pendingHeadJobId = null,
+            talkingHeadSha = null,
+            talkingHeadVideoUrl = null,
+            finalClipId = null,
+            finalVideoSha = null,
+            finalVideoUrl = null,
+            lastCutSignature = null,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        _uiState.update { it.copy(corePipelineSession = invalidated, exportState = ExportState.IDLE) }
+        localRepo.saveCorePipelineSession(invalidated)
+    }
+
     fun setRigVoiceBackend(backend: String) {
         val clean = backend.trim().lowercase().ifBlank { "auto" }
+        val changed = !_uiState.value.settings.rigVoiceBackend.equals(clean, ignoreCase = true)
         val label = _uiState.value.studioRigOptions?.voiceBackends?.firstOrNull { it.id == clean }?.label ?: clean
         _uiState.update { st ->
             st.copy(
@@ -2624,13 +2665,15 @@ class StudioViewModel internal constructor(
                 toastMessage = "Voice engine: $label"
             )
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             profileStore.setRigVoiceBackend(clean)
+            if (changed) invalidateStaleVoiceAndHeadInSession()
         }
     }
 
     fun setRigVideoBackend(backend: String) {
         val clean = backend.trim().lowercase().ifBlank { "heygen" }
+        val changed = !_uiState.value.settings.rigVideoBackend.equals(clean, ignoreCase = true)
         val label = _uiState.value.studioRigOptions?.videoBackends?.firstOrNull { it.id == clean }?.label ?: clean
         _uiState.update { st ->
             st.copy(
@@ -2638,8 +2681,9 @@ class StudioViewModel internal constructor(
                 toastMessage = "Video provider: $label"
             )
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             profileStore.setRigVideoBackend(clean)
+            if (changed) invalidateStaleHeadAndCutInSession()
         }
     }
 
@@ -2725,6 +2769,7 @@ class StudioViewModel internal constructor(
                 val curProj = _uiState.value.activeProject
                 val updatedProj = curProj.copy(stageConfig = curProj.stageConfig.copy(photoSha = stored.sha256))
                 persistProject(updatedProj)
+                invalidateStaleHeadAndCutInSession()
                 val nextSaved = (listOf(stored.sha256) + _uiState.value.settings.savedAvatarPhotoShas).distinct().take(12)
                 _uiState.update { cur ->
                     cur.copy(
@@ -2753,14 +2798,22 @@ class StudioViewModel internal constructor(
 
     fun setVoicePace(pace: Float) {
         val clamped = (Math.round(pace.coerceIn(0.80f, 1.25f) * 20f) / 20f)
+        val changed = kotlin.math.abs(_uiState.value.settings.voicePace - clamped) >= 0.01f
         _uiState.update { st -> st.copy(settings = st.settings.copy(voicePace = clamped)) }
-        viewModelScope.launch(Dispatchers.IO) { profileStore.setVoicePace(clamped) }
+        viewModelScope.launch(Dispatchers.IO) {
+            profileStore.setVoicePace(clamped)
+            if (changed) invalidateStaleVoiceAndHeadInSession()
+        }
     }
 
     fun setVoiceExpressiveness(expressiveness: Float) {
         val clamped = (Math.round(expressiveness.coerceIn(0f, 1f) * 20f) / 20f)
+        val changed = kotlin.math.abs(_uiState.value.settings.voiceExpressiveness - clamped) >= 0.01f
         _uiState.update { st -> st.copy(settings = st.settings.copy(voiceExpressiveness = clamped)) }
-        viewModelScope.launch(Dispatchers.IO) { profileStore.setVoiceExpressiveness(clamped) }
+        viewModelScope.launch(Dispatchers.IO) {
+            profileStore.setVoiceExpressiveness(clamped)
+            if (changed) invalidateStaleVoiceAndHeadInSession()
+        }
     }
 
     fun startCustomVoiceRefRecording() {
@@ -2788,6 +2841,7 @@ class StudioViewModel internal constructor(
             val stored = casStore.putFile(saved, "wav")
             saved.delete()
             profileStore.setCustomVoiceRefSha(stored.sha256)
+            invalidateStaleVoiceAndHeadInSession()
             _uiState.update { st ->
                 st.copy(
                     isRecordingCustomVoiceRef = false,
@@ -2799,13 +2853,17 @@ class StudioViewModel internal constructor(
     }
 
     fun clearCustomVoiceRef() {
+        val changed = _uiState.value.settings.customVoiceRefSha.isNotBlank()
         _uiState.update { st ->
             st.copy(
                 settings = st.settings.copy(customVoiceRefSha = ""),
                 toastMessage = "Reset to studio voice reference"
             )
         }
-        viewModelScope.launch(Dispatchers.IO) { profileStore.setCustomVoiceRefSha("") }
+        viewModelScope.launch(Dispatchers.IO) {
+            profileStore.setCustomVoiceRefSha("")
+            if (changed) invalidateStaleVoiceAndHeadInSession()
+        }
     }
 
     fun auditionVoiceModel() {
@@ -2867,6 +2925,7 @@ class StudioViewModel internal constructor(
             profileStore.setDefaultPhotoSha(clean)
             profileStore.setHeygenLookId("")
             persistProject(updatedProj)
+            invalidateStaleHeadAndCutInSession()
         }
     }
 
@@ -2951,6 +3010,7 @@ class StudioViewModel internal constructor(
             profileStore.setHeygenLookId(clean)
             profileStore.setDefaultPhotoSha("")
             persistProject(clearedProj)
+            invalidateStaleHeadAndCutInSession()
             // Cache the portrait JPEG into CAS so local MLX providers (LongCat / AvatarForcing / MuseTalk)
             // and Newsroom/Backdrop previews use this exact portrait automatically!
             val previewUrl = lookOpt?.previewImageUrl?.trim().orEmpty()

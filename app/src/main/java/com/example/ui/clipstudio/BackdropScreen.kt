@@ -121,8 +121,9 @@ fun BackdropScreen(
     val activeLookId = settings.heygenLookId.ifBlank {
         if (activeCustomSha == null) options?.defaultHeygenLookId.orEmpty() else ""
     }
-    val selectedHeygenPreviewUrl = remember(options, activeLookId) {
+    val selectedHeygenPreviewUrl = remember(options, activeLookId, settings.tailscaleRigUrl) {
         options?.heygenLooks?.firstOrNull { it.id == activeLookId }?.previewImageUrl?.takeIf { it.isNotBlank() }
+            ?: settings.tailscaleRigUrl.trim().trimEnd('/').takeIf { it.startsWith("http") }?.let { "$it/v1/default-avatar" }
     }
     val anchorPhotoFile = remember(state.activeProject.stageConfig.photoSha, state.settings.persona.defaultPhotoSha) {
         vm.resolveAnchorPhotoFile()
@@ -296,7 +297,7 @@ fun BackdropScreen(
                 }
 
                 // 3. Perturb Portrait (fast ~6s AI image-edit pass before committing to 200s video render!)
-                AcEngravedBracket("Perturb portrait (outfit, desk, window, light)")
+                AcEngravedBracket("Perturb portrait")
                 AcField(
                     value = perturbPrompt,
                     onValueChange = { perturbPrompt = it },

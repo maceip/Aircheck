@@ -1054,7 +1054,8 @@ class ClipStudioV5ComposeTest {
         onNodeWithTag("longcat_scene_prompt_save").performClick()
         waitUntil(timeoutMillis = 5_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
-            studioVm.uiState.value.settings.heygenMotionPrompt == "warm broadcast desk lighting"
+            studioVm.uiState.value.settings.heygenMotionPrompt == "warm broadcast desk lighting" &&
+                runBlocking { app.container.profileStore.current().heygenMotionPrompt } == "warm broadcast desk lighting"
         }
 
         runBlocking {
