@@ -72,7 +72,7 @@ MEDIA_EXTENSIONS: frozenset[str] = frozenset(
 
 # Personal recording filename patterns explicitly owned by Ryan on this Mac
 PERSONAL_MEDIA_RE = re.compile(
-    r"^(lv_0_\d+|202[56]\d{4}_\d{6}_|PXL_\d{8}_\d+|VID_\d{8}_\d+|WIN_\d{8}_|IMG_\d+|Tolmo Voice Over)",
+    r"^(lv_0_\d+|202[56]\d{4}_\d{6}_|PXL_\d{8}_\d+|VID_\d{8}_\d+|WIN_\d{8}_|IMG_\d+|Tolmo Voice Over|failure_(?:intro|\d+)\b)",
     re.IGNORECASE,
 )
 
@@ -167,10 +167,11 @@ def discover_personal_media(
             seen_ts_in_selected.add(ts_key)
 
     # Also include Ryan's verified raw seed WAVs from /Users/mac/Downloads/clone/voice/raw/
+    seen_stems_in_selected = {p.stem.lower() for p in selected}
     if voice_raw_dir.is_dir():
         for wav in sorted(voice_raw_dir.glob("*.wav")):
             ts_key = _base_timestamp_key(wav.name)
-            if ts_key and ts_key in seen_ts_in_selected:
+            if (ts_key and ts_key in seen_ts_in_selected) or wav.stem.lower() in seen_stems_in_selected:
                 skipped.append({"file": f"clone/voice/raw/{wav.name}", "reason": "already_in_downloads"})
                 continue
             selected.append(wav)
@@ -646,6 +647,7 @@ def mine_device_dataset(
     target_minutes: float = 30.0,
     max_adb_videos: int = 550,
     max_adb_file_mb: float = 220.0,
+    incremental: bool = False,
 ) -> dict[str, Any]:
     """Runs complete Mac + optional USB Android device mining, double-locked WeSpeaker/DNSMOS gating, and Whisper ASR.
 
@@ -660,7 +662,20 @@ def mine_device_dataset(
     """
     wavs_dir = dataset_dir / "wavs"
     dataset_dir.mkdir(parents=True, exist_ok=True)
-    if wavs_dir.exists():
+    manifest_path = dataset_dir / "manifest.jsonl"
+    preserved_entries: list[dict[str, Any]] = []
+    preserved_sources: set[str] = set()
+    if incremental and manifest_path.is_file():
+        for raw_line in manifest_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            rec = json.loads(line)
+            if Path(str(rec.get("wav_44k", ""))).is_file():
+                preserved_entries.append(rec)
+                if rec.get("source_video"):
+                    preserved_sources.add(str(rec["source_video"]))
+    elif wavs_dir.exists():
         shutil.rmtree(wavs_dir)
     wavs_dir.mkdir(parents=True, exist_ok=True)
 
@@ -672,6 +687,14 @@ def mine_device_dataset(
         downloads_dir=downloads_dir,
         voice_raw_dir=voice_dir / "raw",
     )
+    if preserved_sources:
+        filtered_media: list[Path] = []
+        for mp in media_files:
+            if mp.name in preserved_sources or f"{mp.stem}.mp4" in preserved_sources:
+                skipped_files.append({"file": mp.name, "reason": "preserved_in_existing_manifest"})
+                continue
+            filtered_media.append(mp)
+        media_files = filtered_media
 
     # Pass 1: Fast local Mac bootstrap (strict >= min_wespeaker_cos vs raw clone/voice seed)
     # to build a channel-invariant multi-session centroid while preserving >=0.90 lock to seed.
@@ -680,7 +703,7 @@ def mine_device_dataset(
     seen_fingerprints: list[tuple[str, float, np.ndarray]] = []
     source_stats: list[dict[str, Any]] = []
     passed_audio_candidates: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
+    seen_ids: set[str] = {str(e["id"]) for e in preserved_entries}
 
     total_slices = 0
     rejected_wespeaker = 0
@@ -973,20 +996,21 @@ def mine_device_dataset(
             )
 
     # 4. Deduplicate looped/repeated takes (keeping highest-quality take) & write final WAVs
+    combined_raw_entries = preserved_entries + raw_manifest_entries
     manifest_entries, dropped_dup_transcripts = deduplicate_near_identical_utterances(
-        raw_manifest_entries
+        combined_raw_entries
     )
     for entry in manifest_entries:
-        sf.write(
-            entry["wav_44k"],
-            cand_pcm44_by_id[entry["id"]],
-            SYNTHESIS_SAMPLE_RATE_HZ,
-            subtype="FLOAT",
-        )
+        if entry["id"] in cand_pcm44_by_id:
+            sf.write(
+                entry["wav_44k"],
+                cand_pcm44_by_id[entry["id"]],
+                SYNTHESIS_SAMPLE_RATE_HZ,
+                subtype="FLOAT",
+            )
 
     # Sort deterministically by id and atomically write manifest.jsonl
     manifest_entries.sort(key=lambda r: r["id"])
-    manifest_path = dataset_dir / "manifest.jsonl"
     tmp_manifest = manifest_path.with_name(f".{manifest_path.name}.tmp.{os.getpid()}")
     try:
         lines = "".join(
@@ -1073,6 +1097,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--target-minutes", type=float, default=30.0)
     parser.add_argument("--max-adb-videos", type=int, default=550)
     parser.add_argument("--max-adb-file-mb", type=float, default=220.0)
+    parser.add_argument("--incremental", action="store_true", help="Preserve existing manifest.jsonl WAVs and append new sources.")
     args = parser.parse_args(argv)
 
     summary = mine_device_dataset(
@@ -1087,6 +1112,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         target_minutes=args.target_minutes,
         max_adb_videos=args.max_adb_videos,
         max_adb_file_mb=args.max_adb_file_mb,
+        incremental=args.incremental,
     )
     m = summary["metrics"]
     f = summary["funnel"]

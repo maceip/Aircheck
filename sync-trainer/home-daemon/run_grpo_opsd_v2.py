@@ -1244,8 +1244,16 @@ def run_phase2_grpo_opsd_training(
         flush=True,
     )
 
-    # Load teacher reference semantic codes (cleanest high-DNSMOS anchor clip)
-    teacher_ref_wav, teacher_ref_txt = DEFAULT_CLEAN_REFERENCE_TURNS[1]
+    # Load teacher reference semantic codes (cleanest high-DNSMOS studio clip if available, else default)
+    failure_studio_ref = DEFAULT_MODELS_ROOT / "dataset" / "wavs" / "ryan_failure_2_001.wav"
+    if failure_studio_ref.is_file():
+        teacher_ref_wav = failure_studio_ref
+        teacher_ref_txt = (
+            "This is about storytelling. If companies can't latch onto the logic you are using, "
+            "it could be that it's poorly structured or that you just can't communicate it well. Either way, it's an issue."
+        )
+    else:
+        teacher_ref_wav, teacher_ref_txt = DEFAULT_CLEAN_REFERENCE_TURNS[1]
     teacher_ref_codes, _ = s2_pro_infer.encode_reference_audio_to_codes(
         teacher_ref_wav, codec_pth=codec_pth, device=device
     )
@@ -2605,6 +2613,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ota-url", type=str, default=DEFAULT_OTA_SERVER_URL)
     parser.add_argument("--preferences-jsonl", type=Path, default=DEFAULT_PREFERENCES_JSONL)
     parser.add_argument("--work-dir", type=Path, default=DEFAULT_V002_WORK_DIR)
+    parser.add_argument("--init-lora-dir", type=Path, default=DEFAULT_V001_LORA_DIR)
+    parser.add_argument("--master-centroid", type=Path, default=DEFAULT_MASTER_CENTROID)
+    parser.add_argument("--codec-pth", type=Path, default=DEFAULT_CODEC_PTH)
     parser.add_argument("--output-gguf", type=Path, default=DEFAULT_V002_GGUF)
     parser.add_argument("--report-path", type=Path, default=DEFAULT_V002_REPORT)
     parser.add_argument("--codec-tflite", type=Path, default=DEFAULT_CODEC_TFLITE)
@@ -2639,6 +2650,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.phase in ("all", "2"):
         run_phase2_grpo_opsd_training(
+            lora_v001_dir=args.init_lora_dir,
+            codec_pth=args.codec_pth,
+            master_centroid_path=args.master_centroid,
             preferences_jsonl=args.preferences_jsonl,
             work_dir=args.work_dir,
             output_gguf=args.output_gguf,

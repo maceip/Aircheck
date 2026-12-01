@@ -1632,13 +1632,17 @@ def finetune_dac_decoder(
     *,
     export_tflite: bool = True,
     v002_tflite_path: Path = DEFAULT_V002_TFLITE,
-    v002_export_report_path: Path = DEFAULT_V002_EXPORT_REPORT,
-    v002_check_wav_path: Path = DEFAULT_V002_CHECK_WAV,
+    v002_export_report_path: Path | None = None,
+    v002_check_wav_path: Path | None = None,
     v001_tflite_path: Path = DEFAULT_V001_TFLITE,
     venv_lrt_python: Path = DEFAULT_VENV_LRT_PYTHON,
     candidates_dir: Path = DEFAULT_RENDERS_CANDIDATES_DIR,
 ) -> dict[str, Any]:
     """Execute complete DAC decoder fine-tuning, evaluation, and optional LiteRT FP16 export."""
+    if v002_export_report_path is None:
+        v002_export_report_path = Path(v002_tflite_path).parent / "codec_export_report.json"
+    if v002_check_wav_path is None:
+        v002_check_wav_path = Path(v002_tflite_path).parent / "dac_tflite_fp16_check.wav"
     t_wall_start = time.perf_counter()
     set_deterministic_seed(cfg.seed)
     device = resolve_device(cfg.device)

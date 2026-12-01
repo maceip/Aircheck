@@ -83,8 +83,14 @@ DEFAULT_CITRINET_DIR = (
 PRIMARY_SOLO_SEED_RELPATHS: tuple[str, ...] = (
     "raw/PXL_20260925_191922074.wav",
     "raw/PXL_20261016_215422134.wav",
+    "raw/failure_intro.wav",
+    "raw/failure_1.wav",
+    "raw/failure_2.wav",
+    "raw/failure_3.wav",
+    "raw/failure_4.wav",
     "voice_ref_alt.wav",
     "voice_ref.wav",
+    "voice_ref_failure_single.wav",
 )
 
 ALL_EVAL_CLONE_VOICE_RELPATHS: tuple[str, ...] = (
@@ -93,10 +99,17 @@ ALL_EVAL_CLONE_VOICE_RELPATHS: tuple[str, ...] = (
     "raw/PXL_20261120_232709514.wav",
     "raw/VID_20261025_154029.wav",
     "raw/lv_0_20261116082307.wav",
+    "raw/failure_intro.wav",
+    "raw/failure_1.wav",
+    "raw/failure_2.wav",
+    "raw/failure_3.wav",
+    "raw/failure_4.wav",
     "voice_ref.wav",
     "voice_ref_v2.wav",
     "voice_ref_alt.wav",
     "voice_ref_v1_backup.wav",
+    "voice_ref_failure_single.wav",
+    "voice_ref_failure_studio.wav",
 )
 
 
