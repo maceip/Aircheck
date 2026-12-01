@@ -59,12 +59,24 @@ DEFAULT_REF_TEXT: str = (
     "And Matt, hope you're feeling better, bro. "
     "I'm leaving your mail right there."
 )
-DEFAULT_EXTRA_REF_WAV = Path(
-    "/Users/mac/Downloads/voicestudio-models/dataset/wavs/ryan_20260908_190501_b54b7715_004.wav"
+_FAILURE_EXTRA_REF_WAV = Path(
+    "/Users/mac/Downloads/voicestudio-models/dataset/wavs/ryan_failure_2_001.wav"
+)
+DEFAULT_EXTRA_REF_WAV = (
+    _FAILURE_EXTRA_REF_WAV
+    if _FAILURE_EXTRA_REF_WAV.is_file()
+    else Path("/Users/mac/Downloads/voicestudio-models/dataset/wavs/ryan_20260908_190501_b54b7715_004.wav")
 )
 DEFAULT_EXTRA_REF_TEXT: str = (
-    "the model for the specific hardware, like this Dimensity chip in a Huawei 15T "
-    "is obviously different than the Pixel Titan chips, which we don't know anything about anyways."
+    (
+        "This is about storytelling. If companies can't latch onto the logic you are using, "
+        "it could be that it's poorly structured or that you just can't communicate it well. Either way, it's an issue."
+    )
+    if _FAILURE_EXTRA_REF_WAV.is_file()
+    else (
+        "the model for the specific hardware, like this Dimensity chip in a Huawei 15T "
+        "is obviously different than the Pixel Titan chips, which we don't know anything about anyways."
+    )
 )
 DEFAULT_SEEDS: tuple[int, ...] = (948101, 948102, 948103, 948104)
 
