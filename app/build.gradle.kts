@@ -70,6 +70,26 @@ android {
         signingConfig = signingConfigs.getByName("release")
       }
     }
+    create("benchmark") {
+      initWith(getByName("release"))
+      matchingFallbacks += listOf("release")
+      isDebuggable = false
+      val debugKs = signingConfigs.getByName("debugConfig").storeFile
+      if (debugKs != null && debugKs.exists()) {
+        signingConfig = signingConfigs.getByName("debugConfig")
+      }
+    }
+    create("nonMinifiedRelease") {
+      initWith(getByName("release"))
+      matchingFallbacks += listOf("release")
+      isDebuggable = false
+      isMinifyEnabled = false
+      isShrinkResources = false
+      val debugKs = signingConfigs.getByName("debugConfig").storeFile
+      if (debugKs != null && debugKs.exists()) {
+        signingConfig = signingConfigs.getByName("debugConfig")
+      }
+    }
     debug {
       enableUnitTestCoverage = true
       enableAndroidTestCoverage = true

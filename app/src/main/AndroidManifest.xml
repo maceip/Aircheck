@@ -32,6 +32,10 @@
         android:theme="@style/Theme.MyApplication"
         android:networkSecurityConfig="@xml/network_security_config">
 
+        <profileable
+            android:shell="true"
+            tools:targetApi="29" />
+
         <!-- LiteRT GPU (com.google.ai.edge.litert:litert-gpu:2.3.0) optional native runtime libraries -->
         <uses-native-library
             android:name="libvndksupport.so"

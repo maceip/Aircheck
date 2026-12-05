@@ -30,7 +30,17 @@ if(ANDROID AND CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
 endif()
 
 if(ANDROID)
-    find_package(oboe REQUIRED CONFIG)
+    find_package(oboe QUIET CONFIG)
+    if(NOT TARGET oboe::oboe AND DEFINED OBOE_PREFAB_DIR AND EXISTS "${OBOE_PREFAB_DIR}/libs/android.${CMAKE_ANDROID_ARCH_ABI}/liboboe.so")
+        add_library(oboe::oboe SHARED IMPORTED)
+        set_target_properties(oboe::oboe PROPERTIES
+            IMPORTED_LOCATION "${OBOE_PREFAB_DIR}/libs/android.${CMAKE_ANDROID_ARCH_ABI}/liboboe.so"
+            INTERFACE_INCLUDE_DIRECTORIES "${OBOE_PREFAB_DIR}/include"
+        )
+    endif()
+    if(NOT TARGET oboe::oboe)
+        message(FATAL_ERROR "Could not locate oboe::oboe via Prefab or OBOE_PREFAB_DIR=${OBOE_PREFAB_DIR}")
+    endif()
     find_library(log-lib log)
 
     target_link_libraries(voicestudio_edl_core
